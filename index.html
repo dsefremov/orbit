@@ -8,6 +8,7 @@
   <title>ORBIT — обходи препятствия</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%23d7f45c%27/%3E%3Cg fill=%27none%27 stroke=%27%23202414%27 stroke-width=%271.6%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%277%27/%3E%3Cellipse cx=%2716%27 cy=%2716%27 rx=%2711%27 ry=%273.7%27 transform=%27rotate(-34 16 16)%27/%3E%3C/g%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
+  <script src="player-stats.js" defer></script>
   <script src="game.js" defer></script>
 </head>
 <body>
@@ -30,9 +31,12 @@
         <span class="brand-icon"><svg><use href="#icon-orbit"/></svg></span>
         <span>ORBIT<span class="brand-dot">.</span></span>
       </a>
-      <button class="store-button" id="store-button" type="button" aria-haspopup="dialog">
-        <svg><use href="#icon-bag"/></svg> Магазин <svg class="store-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
-      </button>
+      <nav class="header-links" aria-label="Навигация">
+        <a class="stats-link" href="stats.html">Статистика</a>
+        <button class="store-button" id="store-button" type="button" aria-haspopup="dialog">
+          <svg><use href="#icon-bag"/></svg> Магазин <svg class="store-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg>
+        </button>
+      </nav>
     </div>
   </header>
 
@@ -64,6 +68,7 @@
 
         <div class="arena" id="game-state" data-state="idle">
           <canvas id="game-canvas" width="960" height="540" aria-label="Игровое поле ORBIT"></canvas>
+          <div class="jump-prompt" id="jump-prompt" hidden>Разрыв впереди</div>
           <div class="cover" id="cover">
             <div class="cover-inner">
               <h2 id="cover-title">Готов к старту?</h2>

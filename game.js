@@ -55,6 +55,41 @@
     [35, [56, 61, 64], 68], [35, [56, 61, 64], 68],
     [33, [57, 61, 64], 69], [30, [57, 62, 66], 66],
   ];
+  // Each route has a different melody, tempo and chord voicing.
+  const soundtracks = {
+    orbit: { beat: .29, bars: moonlight },
+    canyon: { beat: .24, bars: [[45, [57, 64, 69], 72], [43, [55, 62, 67], 71], [41, [57, 60, 65], 69], [40, [56, 59, 64], 68]] },
+    glacier: { beat: .34, bars: [[38, [62, 69, 76], 81], [45, [64, 69, 73], 77], [47, [62, 66, 74], 78], [43, [62, 67, 71], 76]] },
+    twilight: { beat: .31, bars: [[46, [58, 65, 73], 77], [42, [58, 61, 70], 73], [49, [61, 68, 75], 80], [44, [60, 63, 72], 75]] },
+    dunes: { beat: .21, bars: [[48, [60, 67, 72], 76], [43, [62, 67, 74], 79], [45, [60, 64, 69], 81], [41, [60, 65, 72], 77]] },
+    lagoon: { beat: .27, bars: [[40, [59, 66, 68], 76], [49, [61, 64, 71], 80], [45, [57, 64, 73], 83], [47, [59, 63, 66], 78]] },
+    basalt: { beat: .23, bars: [[35, [59, 62, 66], 71], [43, [55, 62, 67], 74], [38, [57, 62, 66], 78], [42, [58, 61, 66], 73]] },
+    storm: { beat: .19, bars: [[36, [60, 63, 67], 72], [44, [56, 63, 68], 75], [41, [60, 65, 68], 77], [43, [59, 62, 67], 74]] },
+    corona: { beat: .25, bars: [[46, [58, 65, 74], 82], [41, [60, 65, 69], 81], [43, [58, 62, 67], 79], [39, [58, 63, 67], 77]] },
+    zenith: { beat: .32, bars: [[50, [62, 66, 69], 78], [47, [59, 62, 66], 81], [43, [59, 62, 67], 83], [45, [61, 64, 69], 85]] },
+  };
+  const daylight = {
+    canyon: ['#9a695f', '#efb39a', '#8e6d72', '#654653'],
+    glacier: ['#6597b4', '#d2eff6', '#96b5c8', '#536e94'],
+    twilight: ['#77698e', '#e4bcdb', '#a88cb8', '#625a8b'],
+    dunes: ['#8c8672', '#f4d7a3', '#c4a282', '#826a68'],
+    lagoon: ['#518fa0', '#b6e5d7', '#72a9a9', '#427b83'],
+    basalt: ['#8b6c82', '#f0b5ac', '#b58e9b', '#74566d'],
+    storm: ['#677da3', '#c5d5ef', '#8fa0c3', '#526488'],
+    corona: ['#a47866', '#ffd4a2', '#d39e89', '#916a76'],
+    zenith: ['#7e7fa9', '#e8e2fa', '#a7a5ca', '#676692'],
+  };
+  const forkStart = 278;
+  const forkEnd = 366;
+  let branchLane = 0;
+
+  function forkWidth(at) {
+    if (track !== 'canyon' || at <= forkStart || at >= forkEnd) return 0;
+    return Math.min(1, (at - forkStart) / 15, (forkEnd - at) / 15);
+  }
+
+  const riftDistance = 213;
+  const riftHalfLength = 2.5;
   const profileForm = byId('profile-form');
   const playerNameInput = byId('player-name');
   const profileName = byId('profile-name');
@@ -62,6 +97,7 @@
   const courseSelect = byId('track-select');
   const paceElement = byId('pace-value');
   const terrainElement = byId('terrain-status');
+  const jumpPrompt = byId('jump-prompt');
   const passedElement = byId('passed-distance');
   const remainingElement = byId('remaining-distance');
   const progressBar = byId('track-progress');
@@ -122,26 +158,13 @@
   });
   let lastFrame = 0;
   let needsRender = true;
+  let sceneryImage;
   let touchStart;
   let audioContext;
   let audioEnabled = false;
   let musicGain;
 
-  function readStorage(key, fallback) {
-    try {
-      return JSON.parse(localStorage.getItem('vector-roll:' + key)) ?? fallback;
-    } catch {
-      return fallback;
-    }
-  }
-
-  function writeStorage(key, value) {
-    try {
-      localStorage.setItem('vector-roll:' + key, JSON.stringify(value));
-    } catch {
-      // The game remains playable when browser storage is unavailable.
-    }
-  }
+  const { readStorage, writeStorage } = OrbitStats;
 
   function cleanName(value) {
     return typeof value === 'string' ? value.normalize('NFC').trim().replace(/\s+/g, ' ').slice(0, 24) : '';
@@ -150,22 +173,7 @@
   let playerName = cleanName(readStorage('player', ''));
   playerNameInput.value = playerName;
 
-  function statisticsKey() {
-    return playerName ? 'profile:' + playerName.toLowerCase() : 'guest-stats';
-  }
-
-  function loadStatistics() {
-    const saved = readStorage(statisticsKey(), {});
-    const legacyScores = playerName ? {} : readStorage('scores', {});
-    return {
-      runs: saved.runs || 0,
-      finishes: saved.finishes || 0,
-      coins: saved.coins || 0,
-      scores: saved.scores || legacyScores || {},
-    };
-  }
-
-  let statistics = loadStatistics();
+  let statistics = OrbitStats.load(playerName);
 
   function renderProfile() {
     profileName.textContent = playerName || 'Гость';
@@ -185,6 +193,7 @@
   courseSelect.replaceChildren(...Object.entries(tracks).map(([id, course], index) =>
     new Option((index + 1) + '. ' + course.name + ' · ' + course.length + ' м', id)));
   courseSelect.value = track;
+  loadScenery(track);
   audioEnabled = readStorage('audio', true) !== false;
 
   function recordKey(key) {
@@ -202,7 +211,18 @@
     paceElement.textContent = Math.round(speed * 3.6) + ' км/ч';
     const grade = roadGrade(distance);
     terrainElement.textContent = onBoost ? 'Разгон' : grade > .08 ? 'Подъём' : grade < -.08 ? 'Спуск' : '';
+    if (track === 'canyon' && distance >= forkStart - 52 && distance < forkStart) {
+      terrainElement.textContent = '← Мост с монетами · Тоннель с разгоном →';
+    } else if (branchLane) {
+      terrainElement.textContent = branchLane < 0 ? 'Верхний мост' : onBoost ? 'Тоннель · Разгон' : 'Нижний тоннель';
+    }
     terrainElement.dataset.boost = String(onBoost);
+    const metersToRift = riftDistance - distance;
+    const prompt = state === 'running' && metersToRift <= 45 && metersToRift > riftHalfLength;
+    const jumpNow = metersToRift <= speed * .32;
+    jumpPrompt.hidden = !prompt;
+    jumpPrompt.dataset.action = String(jumpNow);
+    jumpPrompt.textContent = jumpNow ? 'Прыгай!' : 'Разрыв впереди · ' + Math.ceil(metersToRift) + ' м';
     passedElement.textContent = score + ' м';
     remainingElement.textContent = Math.ceil(tracks[track].length - distance) + ' м';
     progressBar.max = tracks[track].length;
@@ -247,6 +267,8 @@
 
   function setState(next) {
     state = next;
+    if (next !== 'running') jumpPrompt.hidden = true;
+    if (stateElement) stateElement.dataset.track = track;
     syncMusicGain();
     needsRender = true;
     canvas.dataset.state = next;
@@ -297,6 +319,8 @@
       const start = Math.round(length * part);
       return [start, start + 24];
     })];
+    branchLane = 0;
+    if (track === 'canyon') boostZones[1] = [307, 337];
     onBoost = false;
     distance = 0;
     elapsed = 0;
@@ -323,12 +347,28 @@
       createRow(at, [{ lane: 0, type }]);
       for (const offset of [-9, -3, 3]) coins.push({ at: at + offset, lane: -1 });
     });
+    for (const [offset, air] of [[-3.5, .76], [0, 1], [3.5, .76]]) {
+      coins.push({ at: riftDistance + offset, lane: 0, air });
+    }
+    if (track === 'canyon') {
+      for (let at = forkStart + 17; at <= forkEnd - 12; at += 8) coins.push({ at, lane: -1 });
+    }
+    createRow(riftDistance, [{ type: 'rift' }]);
     previousSafeLane = -1;
     nextRowAt = 225;
     updateScore();
   }
 
+  function loadScenery(id) {
+    const image = new Image();
+    image.onload = () => { needsRender = true; };
+    image.src = 'scenery/' + id + '.webp';
+    sceneryImage = image;
+    needsRender = true;
+  }
+
   function setTrack(next) {
+    if (track !== next) loadScenery(next);
     track = next;
     courseSelect.value = next;
     writeStorage('track', next);
@@ -350,7 +390,7 @@
     statistics.coins += coinCount;
     if (completed) statistics.finishes += 1;
     statistics.scores[key] = Math.max(score, statistics.scores[key] || 0);
-    writeStorage(statisticsKey(), statistics);
+    OrbitStats.save(playerName, statistics);
     renderProfile();
     renderLeaderboard();
     pendingTrack = completed ? Object.keys(tracks)[levelIndex + 1] : undefined;
@@ -428,7 +468,8 @@
       : occupied.map((occupiedLane) => ({ lane: occupiedLane, type: nextRandom() < .42 ? 'barrier' : 'block' }));
     if (obstacles[0].type === 'gate' && safeLane === 0) obstacles[0].fixedSide = true;
     const inBoostApproach = boostZones.some(([start, end]) => nextRowAt >= start - 8 && nextRowAt <= end + 12);
-    if (!inBoostApproach) {
+    const forkApproach = track === 'canyon' && nextRowAt >= forkStart - 24 && nextRowAt <= forkEnd + 24;
+    if (!forkApproach && !inBoostApproach && Math.abs(nextRowAt - riftDistance) > 31) {
       createRow(nextRowAt, obstacles);
       for (const offset of [-9, -3, 3]) coins.push({ at: nextRowAt + offset, lane: safeLane });
       previousSafeLane = safeLane;
@@ -455,6 +496,7 @@
   }
 
   function hitsObstacle(obstacle, z) {
+    if (obstacle.type === 'rift') return Math.abs(z) <= riftHalfLength && jumpHeight() < .36;
     const separation = Math.abs(obstacleLane(obstacle) - playerX);
     if (obstacle.type === 'gap') return Math.abs(z) <= 2 && separation < .46 && jumpHeight() < .48;
     if (obstacle.type === 'laser') return separation < .49 && hazardPhase() >= 1.55 && hazardPhase() < 2.25;
@@ -476,7 +518,13 @@
     const config = modes[mode];
     const targetSpeed = Math.min(config.maxSpeed, config.speed + distance * config.acceleration);
     const brakeMultiplier = braking || now < brakeUntil ? 0.66 : 1;
-    const onPad = boostZones.some(([start, end]) => distance >= start && distance < end);
+    if (forkWidth(distance)) {
+      if (!branchLane) branchLane = lane < 0 ? -1 : 1;
+      lane = branchLane;
+    } else {
+      branchLane = 0;
+    }
+    const onPad = branchLane !== -1 && boostZones.some(([start, end]) => distance >= start && distance < end);
     if (onPad && !onBoost) playTone(440, .24, 'sine', .05, 2);
     onBoost = onPad;
     const gradeMultiplier = 1 - roadGrade(distance) * .68;
@@ -491,23 +539,23 @@
     coins = coins.filter((coin) => {
       const z = coin.at - distance;
       if (z < -2.6) return false;
-      if (Math.abs(z) > 2.6 || Math.abs(coin.lane - playerX) > .42 || jumpHeight() > .58) return true;
+      if (Math.abs(z) > (coin.air ? 1.4 : 2.6) || Math.abs(coin.lane - playerX) > .42) return true;
+      if (coin.air ? Math.abs(jumpHeight() - coin.air) > .24 : jumpHeight() > .58) return true;
       coinCount += 1;
       coinElement.textContent = coinCount;
-      playTone(988, .16, 'sine', .09, 1.12);
-      playTone(1480, .14, 'sine', .055, 1, .045);
+      playCoinDrop();
       return false;
     });
     rows = rows.filter((row) => row.at > distance - 19);
     while (nextRowAt < Math.min(distance + lookAhead + 15, tracks[track].length - 27)) nextRow();
 
     for (const row of rows) {
-      if (row.checked || row.at - distance > (row.obstacles[0].type === 'gap' ? 2 : collisionDistance)) continue;
-
       const z = row.at - distance;
-      const isGap = row.obstacles[0].type === 'gap';
+      const type = row.obstacles[0].type;
+      const gapLength = type === 'rift' ? riftHalfLength : type === 'gap' ? 2 : 0;
+      if (row.checked || z > (gapLength || collisionDistance)) continue;
       const collision = row.obstacles.some((obstacle) => hitsObstacle(obstacle, z));
-      row.checked = !isGap || z < -2;
+      row.checked = gapLength === 0 || z < -gapLength;
       if (collision) {
         finishRun();
         break;
@@ -581,7 +629,8 @@
     const laneWidth = Math.min(width * 0.238, height * 0.39);
     const span = laneWidth * perspective;
     const bend = Math.sin((distance + z) / course.period) - Math.sin(distance / course.period);
-    return { x: width / 2 + (x + bend * course.bend) * span, y: ground, p: perspective, span };
+    const lift = forkWidth(distance + z) * Math.max(-1, Math.min(1, -x * 2)) * span * .22;
+    return { x: width / 2 + (x + bend * course.bend) * span, y: ground - lift, p: perspective, span };
   }
 
   function trackPoint(z, x) {
@@ -590,11 +639,21 @@
   }
 
   function renderBackground() {
+    if (sceneryImage.complete && sceneryImage.naturalWidth) {
+      // Overscan keeps the landscape's edges off screen as the road turns.
+      const scale = 1.035 * Math.max(width / sceneryImage.naturalWidth, height / sceneryImage.naturalHeight);
+      const sceneWidth = sceneryImage.naturalWidth * scale;
+      const sceneHeight = sceneryImage.naturalHeight * scale;
+      const drift = Math.sin(distance / tracks[track].period) * width * .014;
+      ctx.drawImage(sceneryImage, (width - sceneWidth) / 2 - drift, (height - sceneHeight) * .4, sceneWidth, sceneHeight);
+      return;
+    }
     const sky = ctx.createLinearGradient(0, 0, 0, height);
-    sky.addColorStop(0, '#15191b');
-    sky.addColorStop(0.35, tracks[track].sky);
-    sky.addColorStop(0.59, '#151b18');
-    sky.addColorStop(1, '#101510');
+    const palette = daylight[track];
+    sky.addColorStop(0, palette?.[0] || '#15191b');
+    sky.addColorStop(0.35, palette?.[1] || tracks[track].sky);
+    sky.addColorStop(0.59, palette?.[2] || '#151b18');
+    sky.addColorStop(1, palette?.[3] || '#101510');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, width, height);
 
@@ -608,7 +667,7 @@
 
     for (const [index, ridge] of mountains.entries()) {
       polygon([...ridge.map(([x, y]) => [x * width, y * height]), [width, height], [0, height]],
-        index === 0 ? '#1b231f' : '#171f1a');
+        palette ? palette[index + 2] : index === 0 ? '#1b231f' : '#171f1a');
     }
 
     for (let index = 0; index < 43; index += 1) {
@@ -641,7 +700,21 @@
       ctx.lineWidth = weight;
       ctx.stroke();
     };
-    ribbon(-trackHalfWidth, trackHalfWidth, trackGradient);
+    if (track === 'canyon' && distance + far > forkStart && distance + near < forkEnd) {
+      for (const side of [-1, 1]) {
+        const inner = depths.map(z => trackPoint(z, side * .65 * forkWidth(distance + z)));
+        polygon([...depths.map(z => trackPoint(z, side * trackHalfWidth)), ...inner.reverse()], trackGradient);
+        for (let i = 1; i < depths.length; i++) {
+          const z = depths[i];
+          if (forkWidth(distance + z)) {
+            line(trackPoint(depths[i-1], side * .65 * forkWidth(distance + depths[i-1])),
+              trackPoint(z, side * .65 * forkWidth(distance + z)), side < 0 ? '#eaba79' : '#79efff', 2);
+          }
+        }
+      }
+    } else {
+      ribbon(-trackHalfWidth, trackHalfWidth, trackGradient);
+    }
 
     for (const side of [-1, 1]) {
       ribbon(side * trackHalfWidth, side * 1.64, '#202819');
@@ -662,13 +735,13 @@
       if (nearPad >= farPad) continue;
       const samples = Array.from({ length: 9 }, (_, i) => nearPad + (farPad - nearPad) * i / 8);
       polygon([
-        ...samples.map((z) => trackPoint(z, -1.42)),
+        ...samples.map((z) => trackPoint(z, forkWidth(start) ? .68 : -1.42)),
         ...samples.reverse().map((z) => trackPoint(z, 1.42)),
       ], 'rgba(24,125,155,.75)', '#79efff', 1.4);
       for (let at = start + 2; at < end - 2; at += 4) {
         const z = at - distance;
         if (z < near + 1 || z > far - 1) continue;
-        for (const lane of [-1, 0, 1]) {
+        for (const lane of (forkWidth(start) ? [1] : [-1, 0, 1])) {
           const left = trackPoint(z - 1, lane - .27);
           const tip = trackPoint(z + 1, lane);
           const right = trackPoint(z - 1, lane + .27);
@@ -684,6 +757,7 @@
     for (let step = 21; step >= -1; step -= 1) {
       const z = step * gridLength - offset;
       if (z < -15 || z > far) continue;
+      if (forkWidth(distance + z)) continue;
       const alpha = 0.06 + projection(z).p * 0.12;
       line(trackPoint(z, -trackHalfWidth), trackPoint(z, trackHalfWidth), 'rgba(203,221,188,' + alpha + ')', 1);
       for (const x of [-0.5, 0.5]) {
@@ -711,6 +785,20 @@
     polygon(corners, '#080a0c', '#ffc06c', 1.5);
     line(corners[0], corners[1], '#ffc06c', 3);
     line(corners[2], corners[3], '#ae693a', 2);
+  }
+
+  function renderRift(z) {
+    const near = z - riftHalfLength;
+    const far = z + riftHalfLength;
+    const edge = 1.69;
+    const front = [trackPoint(near, -edge), trackPoint(near, edge)];
+    const back = [trackPoint(far, -edge), trackPoint(far, edge)];
+    polygon([front[0], front[1], back[1], back[0]], '#08090e');
+    line(back[0], back[1], '#f49549', 2);
+    for (let lane = 0; lane < 12; lane += 1) {
+      const left = -edge + lane * edge / 6;
+      line(trackPoint(near, left), trackPoint(near, left + edge / 6), lane % 2 ? '#f8bf56' : '#60322d', 4);
+    }
   }
 
   function renderLaser(z, lane) {
@@ -852,10 +940,11 @@
     ctx.restore();
   }
 
-  function renderCoin(z, lane) {
+  function renderCoin(z, lane, air = 0) {
     const point = projection(z, lane);
     const radius = Math.max(2, point.span * .105);
-    const y = point.y - radius * 2.3;
+    const ballRadius = Math.max(8, Math.min(height * .056, projection(0).span * .215, 26));
+    const y = point.y - radius * 2.3 - air * point.p * ballRadius * 2.6;
     const coinWidth = radius * (.26 + .74 * Math.abs(Math.cos(distance * .19 + z * .07)));
     ctx.save();
     ctx.shadowColor = '#ffbf42';
@@ -880,19 +969,38 @@
       if (z < -13 || z > lookAhead + 15) continue;
       for (const obstacle of row.obstacles) {
         if (obstacle.type === 'gap') renderGap(z, obstacle.lane);
+        if (obstacle.type === 'rift') renderRift(z);
       }
     }
-    const objects = rows.flatMap((row) => row.obstacles.filter(({ type }) => type !== 'gap').map((obstacle) => ({
+    const objects = rows.flatMap((row) => row.obstacles.filter(({ type }) => type !== 'gap' && type !== 'rift').map((obstacle) => ({
       z: row.at - distance, obstacle,
     })));
     for (const coin of coins) objects.push({ z: coin.at - distance, coin });
     const finishZ = tracks[track].length - distance;
     if (finishZ <= lookAhead) objects.push({ z: finishZ, finish: true });
+    if (track === 'canyon') {
+      for (let at = 300; at <= 344; at += 4) {
+        const z = at - distance;
+        if (z >= -8 && z < lookAhead) objects.push({ z, arch: true });
+      }
+    }
     objects.sort((a, b) => b.z - a.z);
-    const draw = ({ z, obstacle, coin, finish }) => {
+    const draw = ({ z, obstacle, coin, finish, arch }) => {
+      if (arch) {
+        const p = projection(z, 1.07);
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, .49 * p.span, .82 * p.span, 0, Math.PI, 2 * Math.PI);
+        ctx.strokeStyle = '#694a41';
+        ctx.lineWidth = Math.max(2, .095 * p.span);
+        ctx.stroke();
+        ctx.strokeStyle = '#8eddd5';
+        ctx.lineWidth = Math.max(1, .014 * p.span);
+        ctx.stroke();
+        return;
+      }
       if (finish) renderFinish(z);
       else if (obstacle) renderObstacle(z, obstacle);
-      else if (z >= -2.6) renderCoin(z, coin.lane);
+      else if (z >= -2.6) renderCoin(z, coin.lane, coin.air);
     };
     for (const object of objects) if (object.z >= 0) draw(object);
     renderBall();
@@ -926,8 +1034,9 @@
 
   function updateMusic() {
     if (!audioEnabled || elapsed < nextNoteAt || audioContext?.state !== 'running') return;
+    const theme = soundtracks[track];
     const step = musicNote % 6;
-    const [bass, harmony, melody] = moonlight[Math.floor(musicNote / 6) % moonlight.length];
+    const [bass, harmony, melody] = theme.bars[Math.floor(musicNote / 6) % theme.bars.length];
     playPiano(harmony[step % 3], 1.15, .043);
     if (step === 0) {
       playPiano(bass, 1.8, .045);
@@ -935,7 +1044,16 @@
       if (melody) playPiano(melody, .85, .052);
     }
     musicNote += 1;
-    nextNoteAt = elapsed + .29;
+    nextNoteAt = elapsed + theme.beat;
+  }
+
+  function playCoinDrop() {
+    // A soft impact followed by the coin's inharmonic metallic overtones.
+    playTone(164, .065, 'triangle', .043, .42);
+    playTone(1740, .17, 'sine', .1, 1, .007);
+    playTone(2693, .11, 'sine', .066, 1, .008);
+    playTone(3917, .07, 'sine', .027, 1, .009);
+    playTone(2037, .075, 'sine', .042, 1, .059);
   }
 
   function playPiano(note, duration, volume) {
@@ -1110,7 +1228,8 @@
     playerName = cleanName(playerNameInput.value);
     playerNameInput.value = playerName;
     writeStorage('player', playerName);
-    statistics = loadStatistics();
+    statistics = OrbitStats.load(playerName);
+    if (playerName) OrbitStats.save(playerName, statistics);
     renderProfile();
     renderLeaderboard();
     if (pendingTrack) setTrack(pendingTrack);
