@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#191a17">
+  <meta name="description" content="Статистика игроков ORBIT на этом устройстве.">
+  <title>Статистика игроков — ORBIT</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%23d7f45c%27/%3E%3Cg fill=%27none%27 stroke=%27%23202414%27 stroke-width=%271.6%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%277%27/%3E%3Cellipse cx=%2716%27 cy=%2716%27 rx=%2711%27 ry=%273.7%27 transform=%27rotate(-34 16 16)%27/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script src="player-stats.js" defer></script>
+  <script src="stats.js" defer></script>
+</head>
+<body>
+  <svg class="icons" aria-hidden="true">
+    <symbol id="icon-orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><ellipse cx="12" cy="12" rx="11" ry="3.7" transform="rotate(-34 12 12)"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></symbol>
+  </svg>
+  <header class="site-header"><div class="shell header-layout">
+      <a class="wordmark" href="./" aria-label="ORBIT — главная">
+        <span class="brand-icon"><svg><use href="#icon-orbit"/></svg></span>
+        <span>ORBIT<span class="brand-dot">.</span></span>
+      </a>
+    <a class="store-button" href="./">Вернуться в игру</a>
+  </div></header>
+  <main class="shell stats-page">
+    <div class="stats-banner">
+      <h1>Статистика игроков<span>.</span></h1>
+      <p>Результаты профилей, сохранённых в этом браузере.</p>
+    </div>
+    <dl class="stats-summary">
+      <div><dt>Всего заездов</dt><dd id="runs">0</dd></div>
+      <div><dt>Финиши</dt><dd id="finishes">0</dd></div>
+      <div><dt>Собрано монет</dt><dd id="coins">0</dd></div>
+    </dl>
+    <section class="stats-board panel" aria-labelledby="board-title">
+      <div class="stats-toolbar">
+        <h2 id="board-title">Результаты по игрокам</h2>
+        <label>Сортировка
+          <select id="sort">
+            <option value="best">По рекорду</option>
+            <option value="runs">По заездам</option>
+            <option value="finishes">По финишам</option>
+            <option value="coins">По монетам</option>
+            <option value="name">По имени</option>
+          </select>
+        </label>
+      </div>
+      <table id="board" aria-labelledby="board-title" hidden>
+        <thead><tr><th scope="col">Игрок</th><th scope="col">Заезды</th><th scope="col">Финиши</th><th scope="col">Монеты</th><th scope="col">Рекорд, м</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p id="empty" role="status">Заверши заезд или выбери имя в игре, чтобы здесь появились результаты.</p>
+    </section>
+  </main>
+</body>
+</html>
