@@ -42,7 +42,7 @@
         <p class="eyebrow"><span class="status-dot"></span> БРАУЗЕРНАЯ АРКАДА</p>
         <h1 id="page-title">Обходи<br class="narrow-break"> препятствия<span>.</span></h1>
       </div>
-      <p class="intro-text">Меняй полосу, прыгай через преграды<br class="wide-break"> и собирай монеты на трассе.</p>
+      <p class="intro-text">Меняй полосу, прыгай через преграды<br class="wide-break"> собирай монеты и доберись до финиша.</p>
     </section>
 
     <div class="dashboard">
@@ -55,12 +55,18 @@
           </div>
         </div>
 
+        <div class="course-progress">
+          <label for="track-progress">Пройдено <strong id="passed-distance">0 м</strong></label>
+          <span>До финиша <strong id="remaining-distance">420 м</strong></span>
+          <progress id="track-progress" max="420" value="0"></progress>
+        </div>
+
         <div class="arena" id="game-state" data-state="idle">
           <canvas id="game-canvas" width="960" height="540" aria-label="Игровое поле ORBIT"></canvas>
           <div class="cover" id="cover">
             <div class="cover-inner">
               <h2 id="cover-title">Готов к старту?</h2>
-              <p id="cover-description">Обходи преграды и держись на трассе.</p>
+              <p id="cover-description">Перепрыгивай разрывы, обходи ворота. Жёлтые лучи предупреждают о включении лазера.</p>
               <button class="play-button" id="play-button" type="button"><svg aria-hidden="true"><use href="#icon-play"/></svg> Начать игру</button>
               <button class="play-button" id="restart-button" type="button" hidden>Играть снова <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
             </div>
@@ -90,11 +96,20 @@
             <h2 id="score-heading">Результаты</h2>
           </div>
           <dl class="score-grid">
-            <div><dt>ТЕКУЩИЙ СЧЁТ</dt><dd id="score">000</dd></div>
+            <div><dt>ПРОЙДЕНО, М</dt><dd id="score">000</dd></div>
             <div><dt>РЕКОРД</dt><dd id="best-score">000</dd></div>
             <div class="coin-score"><dt>МОНЕТЫ ЗА ЗАЕЗД</dt><dd id="coin-count">0</dd></div>
           </dl>
           <ol class="leaderboard-list" id="leaderboard-list" aria-label="Лучшие заезды"></ol>
+        </section>
+
+        <section class="panel course-panel" aria-label="Выбор трассы">
+          <label for="track-select">Трасса</label>
+          <select id="track-select">
+            <option value="orbit">Орбита · 420 м</option>
+            <option value="canyon">Красный каньон · 520 м</option>
+            <option value="glacier">Ледяной хребет · 620 м</option>
+          </select>
         </section>
 
         <section class="panel mode-panel" aria-labelledby="mode-heading">
