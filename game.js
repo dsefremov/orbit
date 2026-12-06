@@ -1,0 +1,775 @@
+(() => {
+  'use strict';
+
+  const byId = (id) => document.getElementById(id);
+  const canvas = byId('game-canvas');
+  if (!canvas) return;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const cover = byId('cover');
+  const coverTitle = byId('cover-title');
+  const coverDescription = byId('cover-description');
+  const playButton = byId('play-button');
+  const restartButton = byId('restart-button');
+  const pauseButton = byId('pause-button');
+  const audioButton = byId('audio-button');
+  const scoreElement = byId('score');
+  const bestElement = byId('best-score');
+  const coinElement = byId('coin-count');
+  const stateElement = byId('game-state');
+  const storeDialog = byId('store-dialog');
+
+  const modes = {
+    classic: { label: 'Классика', speed: 25, acceleration: 0.065, maxSpeed: 43, spacing: 34 },
+    fast: { label: 'Турбо', speed: 34, acceleration: 0.08, maxSpeed: 54, spacing: 38 },
+    focus: { label: 'Практика', speed: 20, acceleration: 0.04, maxSpeed: 32, spacing: 38 },
+  };
+  const skins = {
+    lime: ['#f3ffa8', '#bdfe33', '#4b7812'],
+    ice: ['#f2ffff', '#80e7ff', '#276987'],
+    sunset: ['#fff0ad', '#ff9354', '#a74030'],
+    plum: ['#fff0fc', '#de8bff', '#683787'],
+  };
+  const lookAhead = 148;
+  const collisionDistance = 1.3;
+  const jumpDuration = 0.69;
+  const obstacleHeight = { barrier: 0.64, block: 1.19 };
+  const trackHalfWidth = 1.5;
+  const idleTitle = coverTitle?.innerHTML;
+  const idleDescription = coverDescription?.innerHTML;
+  const idlePlayText = playButton?.innerHTML;
+  const mountains = [
+    [[0, .50], [.09, .31], [.18, .46], [.28, .23], [.36, .44], [.42, .34], [.50, .51], [.60, .40], [.66, .29], [.72, .43], [.85, .26], [.92, .37], [1, .32]],
+    [[0, .49], [.09, .40], [.17, .50], [.25, .38], [.32, .47], [.43, .43], [.52, .55], [.62, .48], [.73, .37], [.80, .50], [.90, .43], [1, .49]],
+  ];
+
+  let width = 1;
+  let height = 1;
+  let dpr = 1;
+  let state = 'idle';
+  let mode = 'classic';
+  let skin = 'lime';
+  let distance = 0;
+  let speed = modes.classic.speed;
+  let lane = 0;
+  let playerX = 0;
+  let jumpTime = jumpDuration;
+  let braking = false;
+  let brakeUntil = 0;
+  let nextRowAt = 0;
+  let rowCount = 0;
+  let rows = [];
+  let previousSafeLane = 0;
+  let coins = [];
+  let coinCount = 0;
+  let ballMarks;
+  const initialMarks = Array.from({ length: 19 }, (_, index) => {
+    const y = 1 - (2 * index + 1) / 19;
+    const ring = Math.sqrt(1 - y * y);
+    const angle = index * Math.PI * (3 - Math.sqrt(5));
+    return [ring * Math.cos(angle), y, ring * Math.sin(angle)];
+  });
+  let lastFrame = 0;
+  let needsRender = true;
+  let touchStart;
+  let audioContext;
+  let audioEnabled = false;
+
+  function readStorage(key, fallback) {
+    try {
+      return JSON.parse(localStorage.getItem('vector-roll:' + key)) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeStorage(key, value) {
+    try {
+      localStorage.setItem('vector-roll:' + key, JSON.stringify(value));
+    } catch {
+      // The game remains playable when browser storage is unavailable.
+    }
+  }
+
+  let bestScores = readStorage('scores', {}) || {};
+  if (typeof bestScores !== 'object') bestScores = {};
+  const storedSkin = readStorage('skin', 'lime');
+  skin = Object.hasOwn(skins, storedSkin) ? storedSkin : 'lime';
+  const storedMode = readStorage('mode', 'classic');
+  mode = Object.hasOwn(modes, storedMode) ? storedMode : 'classic';
+
+  function setHidden(element, hidden) {
+    if (element) element.hidden = hidden;
+  }
+
+  function updateScore() {
+    const score = Math.floor(distance);
+    if (scoreElement) scoreElement.textContent = String(score).padStart(3, '0');
+    if (bestElement) bestElement.textContent = String(Math.max(score, bestScores[mode] || 0)).padStart(3, '0');
+  }
+
+  function renderLeaderboard() {
+    const list = byId('leaderboard-list');
+    if (!list) return;
+    const scores = Object.entries(modes)
+      .map(([key, config]) => ({ label: config.label, score: bestScores[key] || 0 }))
+      .sort((a, b) => b.score - a.score);
+
+    list.replaceChildren(...scores.map(({ label, score }, index) => {
+      const row = document.createElement('li');
+      const rank = document.createElement('span');
+      const name = document.createElement('span');
+      const value = document.createElement('strong');
+      rank.className = 'rank';
+      rank.textContent = String(index + 1).padStart(2, '0');
+      name.textContent = label;
+      value.textContent = score ? score + ' м' : '—';
+      row.append(rank, name, value);
+      return row;
+    }));
+  }
+
+  function setButtonText(button, value, original) {
+    if (!button) return;
+    const label = button.querySelector('[data-label]');
+    if (label) {
+      label.textContent = value;
+    } else if (original !== undefined) {
+      button.innerHTML = original;
+      const text = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+      if (text) text.textContent = ' ' + value + ' ';
+      else button.append(document.createTextNode(value));
+    } else {
+      button.textContent = value;
+    }
+  }
+
+  function setState(next) {
+    state = next;
+    needsRender = true;
+    canvas.dataset.state = next;
+    if (stateElement) stateElement.dataset.state = next;
+    if (cover) cover.dataset.state = next;
+    setHidden(cover, next === 'running');
+    setHidden(playButton, next === 'running' || next === 'over');
+    setHidden(restartButton, next !== 'over');
+    if (pauseButton) {
+      pauseButton.disabled = next === 'idle' || next === 'over';
+      const pauseLabel = next === 'paused' ? 'Продолжить заезд' : 'Пауза';
+      pauseButton.setAttribute('aria-label', pauseLabel);
+      pauseButton.title = pauseLabel;
+    }
+    if (coverTitle && next === 'idle') coverTitle.innerHTML = idleTitle;
+    if (coverDescription && next === 'idle') coverDescription.innerHTML = idleDescription;
+    if (playButton && next === 'idle') playButton.innerHTML = idlePlayText;
+    if (next === 'paused') {
+      if (coverTitle) coverTitle.textContent = 'Пауза';
+      if (coverDescription) coverDescription.textContent = 'Продолжите заезд, когда будете готовы.';
+      setButtonText(playButton, 'Продолжить', idlePlayText);
+    }
+    if (next === 'over') {
+      if (coverTitle) coverTitle.textContent = 'Заезд завершён';
+      if (coverDescription) coverDescription.textContent = 'Дистанция — ' + Math.floor(distance) + ' м · Монеты — ' + coinCount;
+    }
+    if (stateElement) {
+      const caption = stateElement.querySelector('[data-state-label]');
+      if (caption) caption.textContent = { idle: 'Готовность', running: 'В заезде', paused: 'Пауза', over: 'Финиш' }[next];
+    }
+  }
+
+  function createRow(at, obstacles) {
+    rows.push({ at, obstacles, checked: false });
+  }
+
+  function resetRun() {
+    distance = 0;
+    speed = modes[mode].speed;
+    lane = 0;
+    playerX = 0;
+    jumpTime = jumpDuration;
+    braking = false;
+    brakeUntil = 0;
+    rowCount = 0;
+    previousSafeLane = 0;
+    rows = [];
+    coinCount = 0;
+    coinElement.textContent = '0';
+    coins = [20, 27, 34, 41].map((at) => ({ at, lane: 0 }));
+    ballMarks = initialMarks;
+    createRow(43, [{ lane: -1, type: 'block' }]);
+    createRow(76, [{ lane: 0, type: 'barrier' }]);
+    createRow(111, [{ lane: 1, type: 'block' }]);
+    nextRowAt = 146;
+    updateScore();
+  }
+
+  function startRun() {
+    resetRun();
+    setState('running');
+    playTone(370, 0.13, 'sine');
+  }
+
+  function finishRun() {
+    const score = Math.floor(distance);
+    if (score > (bestScores[mode] || 0)) {
+      bestScores[mode] = score;
+      writeStorage('scores', bestScores);
+      renderLeaderboard();
+    }
+    setState('over');
+    playTone(123, 0.27, 'triangle');
+  }
+
+  function togglePause() {
+    if (state === 'running') {
+      braking = false;
+      setState('paused');
+    } else if (state === 'paused') {
+      setState('running');
+    }
+  }
+
+  function selectMode(next) {
+    if (!Object.hasOwn(modes, next) || next === mode) return;
+    if (state === 'running' || state === 'paused') finishRun();
+    mode = next;
+    writeStorage('mode', next);
+    syncMode();
+    resetRun();
+    setState('idle');
+  }
+
+  function syncMode() {
+    document.querySelectorAll('[data-mode]').forEach((button) => {
+      const selected = button.dataset.mode === mode;
+      button.setAttribute('aria-pressed', String(selected));
+      button.classList.toggle('is-active', selected);
+    });
+    const label = byId('mode-label');
+    if (label) label.textContent = modes[mode].label;
+  }
+
+  function syncSkin() {
+    document.querySelectorAll('[data-skin]').forEach((button) => {
+      const selected = button.dataset.skin === skin;
+      button.setAttribute('aria-pressed', String(selected));
+      button.classList.toggle('is-active', selected);
+      const label = button.lastElementChild;
+      if (label?.matches('span:not(.skin-preview)')) label.textContent = selected ? 'Выбрано' : 'Выбрать';
+    });
+  }
+
+  function nextRow() {
+    const config = modes[mode];
+    const difficulty = Math.min(1, nextRowAt / 1350);
+    const lanes = [-1, 0, 1];
+    const choices = lanes.filter((candidate) => (
+      candidate !== previousSafeLane && Math.abs(candidate - previousSafeLane) <= 1
+    ));
+    const safeLane = Math.random() < 0.72 ? choices[Math.floor(Math.random() * choices.length)] : previousSafeLane;
+    const otherLanes = lanes.filter((candidate) => candidate !== safeLane);
+    const doubleChance = mode === 'focus' ? 0.17 : 0.35 + difficulty * 0.42;
+    const occupied = Math.random() < doubleChance
+      ? otherLanes
+      : [otherLanes[Math.floor(Math.random() * otherLanes.length)]];
+    createRow(nextRowAt, occupied.map((occupiedLane) => ({
+      lane: occupiedLane,
+      type: Math.random() < 0.42 ? 'barrier' : 'block',
+    })));
+    for (const offset of [-9, -3, 3]) coins.push({ at: nextRowAt + offset, lane: safeLane });
+    previousSafeLane = safeLane;
+    rowCount += 1;
+    const rhythm = rowCount % 4 === 0 ? 6 : 0;
+    nextRowAt += config.spacing + rhythm - 5 * difficulty;
+  }
+
+  function jumpHeight() {
+    const progress = Math.min(1, jumpTime / jumpDuration);
+    return 4 * progress * (1 - progress);
+  }
+
+  function update(dt, now) {
+    const config = modes[mode];
+    const targetSpeed = Math.min(config.maxSpeed, config.speed + distance * config.acceleration);
+    const brakeMultiplier = braking || now < brakeUntil ? 0.66 : 1;
+    speed += (targetSpeed * brakeMultiplier - speed) * Math.min(1, dt * 5);
+    const previousX = playerX;
+    distance += speed * dt;
+    playerX += (lane - playerX) * Math.min(1, dt * 16);
+    jumpTime = Math.min(jumpTime + dt, jumpDuration);
+    rotateBall(speed * dt * .38, (playerX - previousX) * 4.65);
+    coins = coins.filter((coin) => {
+      const z = coin.at - distance;
+      if (z < -2.6) return false;
+      if (Math.abs(z) > 2.6 || Math.abs(coin.lane - playerX) > .42 || jumpHeight() > .58) return true;
+      coinCount += 1;
+      coinElement.textContent = coinCount;
+      playTone(680, .075, 'sine');
+      return false;
+    });
+    rows = rows.filter((row) => row.at > distance - 19);
+    while (nextRowAt < distance + lookAhead + 15) nextRow();
+
+    for (const row of rows) {
+      if (row.checked || row.at - distance > collisionDistance) continue;
+
+      const collision = row.obstacles.some((obstacle) => (
+        Math.abs(obstacle.lane - playerX) < 0.49 && jumpHeight() < obstacleHeight[obstacle.type]
+      ));
+      row.checked = true;
+      if (collision) {
+        finishRun();
+        break;
+      }
+    }
+    updateScore();
+  }
+
+  function rotateBall(forward, sideways) {
+    const forwardSin = Math.sin(forward);
+    const forwardCos = Math.cos(forward);
+    const sideSin = Math.sin(sideways);
+    const sideCos = Math.cos(sideways);
+    ballMarks = ballMarks.map(([x, y, z]) => {
+      const rolledY = y * forwardCos - z * forwardSin;
+      return [x * sideCos - rolledY * sideSin, x * sideSin + rolledY * sideCos, y * forwardSin + z * forwardCos];
+    });
+  }
+
+  function layout() {
+    const rect = canvas.getBoundingClientRect();
+    const nextWidth = Math.max(1, rect.width);
+    const nextHeight = Math.max(1, rect.height);
+    const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (nextWidth === width && nextHeight === height && nextDpr === dpr) return;
+    width = nextWidth;
+    height = nextHeight;
+    dpr = nextDpr;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    needsRender = true;
+  }
+
+  function polygon(points, color, stroke, weight = 1) {
+    ctx.beginPath();
+    for (const [index, point] of points.entries()) {
+      if (index === 0) ctx.moveTo(...point);
+      else ctx.lineTo(...point);
+    }
+    ctx.closePath();
+    if (color) {
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.lineWidth = weight;
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    }
+  }
+
+  function line(a, b, color, weight) {
+    ctx.beginPath();
+    ctx.moveTo(...a);
+    ctx.lineTo(...b);
+    ctx.lineWidth = weight;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  function projection(z, x = 0) {
+    const perspective = 25 / (z + 25);
+    const horizon = height * 0.35;
+    const ground = horizon + height * 0.46 * perspective;
+    const laneWidth = Math.min(width * 0.238, height * 0.39);
+    const span = laneWidth * perspective;
+    const bend = Math.sin((distance + z) / 43) - Math.sin(distance / 43);
+    return { x: width / 2 + (x + bend * 2.45) * span, y: ground, p: perspective, span };
+  }
+
+  function trackPoint(z, x) {
+    const point = projection(z, x);
+    return [point.x, point.y];
+  }
+
+  function renderBackground() {
+    const sky = ctx.createLinearGradient(0, 0, 0, height);
+    sky.addColorStop(0, '#15191b');
+    sky.addColorStop(0.35, '#202822');
+    sky.addColorStop(0.59, '#151b18');
+    sky.addColorStop(1, '#101510');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, width, height);
+
+    const center = height * .38;
+    const haze = ctx.createRadialGradient(width / 2, center, 0, width / 2, center, Math.max(width, height) * 0.55);
+    haze.addColorStop(0, 'rgba(126,161,75,.22)');
+    haze.addColorStop(0.55, 'rgba(40,66,34,.10)');
+    haze.addColorStop(1, 'rgba(11,14,12,0)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 0, width, height);
+
+    for (const [index, ridge] of mountains.entries()) {
+      polygon([...ridge.map(([x, y]) => [x * width, y * height]), [width, height], [0, height]],
+        index === 0 ? '#1b231f' : '#171f1a');
+    }
+
+    for (let index = 0; index < 43; index += 1) {
+      const x = ((index * 127 + 11) % 521) / 521 * width;
+      const y = ((index * 37 + 13) % 211) / 211 * height * 0.41;
+      ctx.fillStyle = index % 6 === 0 ? 'rgba(190,254,88,.35)' : 'rgba(190,205,186,.14)';
+      ctx.fillRect(x, y, index % 6 === 0 ? 1.8 : 1, 1);
+    }
+  }
+
+  function renderTrack() {
+    const far = lookAhead * 1.8;
+    const near = -16;
+    const trackGradient = ctx.createLinearGradient(0, height * 0.37, 0, height);
+    trackGradient.addColorStop(0, '#252d25');
+    trackGradient.addColorStop(1, '#303632');
+    const depths = Array.from({ length: 49 }, (_, index) => near + (far - near) * index / 48);
+    const ribbon = (left, right, color) => polygon([
+      ...depths.map((z) => trackPoint(z, left)),
+      ...[...depths].reverse().map((z) => trackPoint(z, right)),
+    ], color);
+    const edge = (x, color, weight) => {
+      ctx.beginPath();
+      depths.forEach((z, index) => {
+        const point = trackPoint(z, x);
+        if (index === 0) ctx.moveTo(...point);
+        else ctx.lineTo(...point);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = weight;
+      ctx.stroke();
+    };
+    ribbon(-trackHalfWidth, trackHalfWidth, trackGradient);
+
+    for (const side of [-1, 1]) {
+      ribbon(side * trackHalfWidth, side * 1.64, '#202819');
+      edge(side * 1.55, 'rgba(173, 235, 78, .23)', 1);
+      const rail = ctx.createLinearGradient(0, projection(far).y, 0, height);
+      rail.addColorStop(0, '#57773e');
+      rail.addColorStop(1, '#b8f34e');
+      ctx.save();
+      ctx.shadowColor = '#a4f038';
+      ctx.shadowBlur = 12;
+      edge(side * trackHalfWidth, rail, 2.4);
+      ctx.restore();
+    }
+
+    const gridLength = 8.5;
+    const offset = distance % gridLength;
+    for (let step = 21; step >= -1; step -= 1) {
+      const z = step * gridLength - offset;
+      if (z < -15 || z > far) continue;
+      const alpha = 0.06 + projection(z).p * 0.12;
+      line(trackPoint(z, -trackHalfWidth), trackPoint(z, trackHalfWidth), 'rgba(203,221,188,' + alpha + ')', 1);
+      for (const x of [-0.5, 0.5]) {
+        line(trackPoint(z, x), trackPoint(z + 4, x), 'rgba(214,234,201,' + (alpha + .12) + ')', 1.1);
+      }
+    }
+
+    for (let step = 12; step >= 0; step -= 1) {
+      const z = step * gridLength * 2 - distance % (gridLength * 2);
+      if (z < -14) continue;
+      for (const side of [-1, 1]) {
+        const marker = projection(z, side * 1.74);
+        const size = Math.max(1, marker.span * .06);
+        ctx.fillStyle = 'rgba(186,239,82,.61)';
+        ctx.fillRect(marker.x - size / 2, marker.y - 1, size, Math.max(1, size / 3));
+      }
+    }
+  }
+
+  function renderObstacle(z, obstacle) {
+    if (z < -13 || z > lookAhead + 15) return;
+    const near = projection(z - 1.65, obstacle.lane);
+    const far = projection(z + 1.65, obstacle.lane);
+    const block = obstacle.type === 'block';
+    const nearWidth = near.span * (block ? .28 : .34);
+    const farWidth = far.span * (block ? .28 : .34);
+    const nearHeight = near.span * (block ? .43 : .15);
+    const farHeight = far.span * (block ? .43 : .15);
+    const a = [near.x - nearWidth, near.y];
+    const b = [near.x + nearWidth, near.y];
+    const c = [near.x + nearWidth, near.y - nearHeight];
+    const d = [near.x - nearWidth, near.y - nearHeight];
+    const e = [far.x - farWidth, far.y - farHeight];
+    const f = [far.x + farWidth, far.y - farHeight];
+    const g = [far.x + farWidth, far.y];
+    const h = [far.x - farWidth, far.y];
+    const edge = block ? '#ff7b51' : '#ffba59';
+
+    ctx.save();
+    ctx.fillStyle = block ? 'rgba(255,73,43,.12)' : 'rgba(255,158,43,.11)';
+    ctx.beginPath();
+    ctx.ellipse(near.x, near.y, nearWidth * 1.43, nearHeight * .42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowColor = edge;
+    ctx.shadowBlur = Math.min(11, near.p * 7);
+    polygon([d, e, f, c], block ? '#9c3d2c' : '#a95b25', edge, 1);
+    polygon([a, h, e, d], block ? '#482721' : '#6a3b25', edge, 1);
+    polygon([b, g, f, c], block ? '#482721' : '#6a3b25', edge, 1);
+    polygon([a, b, c, d], block ? '#582c27' : '#744121', edge, 1);
+    ctx.shadowBlur = 0;
+
+    if (nearHeight > 5) {
+      for (let stripe = 0; stripe < (block ? 3 : 4); stripe += 1) {
+        const x = a[0] + nearWidth * (.22 + stripe * (block ? .52 : .4));
+        const top = near.y - nearHeight * .68;
+        const bottom = near.y - nearHeight * .22;
+        line([x, bottom], [x + nearWidth * .19, top], edge, Math.max(1, nearWidth * .05));
+      }
+    }
+    ctx.restore();
+  }
+
+  function renderBall() {
+    const ground = projection(0, playerX);
+    const radius = Math.max(8, Math.min(height * .056, ground.span * .215, 26));
+    const elevation = jumpHeight() * radius * 2.6;
+    const x = ground.x;
+    const y = ground.y - radius - elevation;
+    const [light, accent, dark] = skins[skin];
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(x, ground.y + 2, radius * (1.16 + elevation * .006), radius * .36, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(3, 8, 3, .46)';
+    ctx.fill();
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 19;
+    const fill = ctx.createRadialGradient(x - radius * .33, y - radius * .43, .5, x, y, radius);
+    fill.addColorStop(0, light);
+    fill.addColorStop(.52, accent);
+    fill.addColorStop(1, dark);
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = light;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.clip();
+
+    for (const [markX, markY, depth] of ballMarks) {
+      if (depth <= 0) continue;
+      ctx.save();
+      ctx.translate(x + markX * radius, y + markY * radius);
+      ctx.rotate(Math.atan2(markY, markX));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, radius * .14 * depth, radius * .14, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(15, 23, 18, .64)';
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function renderCoin(z, lane) {
+    const point = projection(z, lane);
+    const radius = Math.max(2, point.span * .105);
+    const y = point.y - radius * 2.3;
+    const coinWidth = radius * (.26 + .74 * Math.abs(Math.cos(distance * .19 + z * .07)));
+    ctx.save();
+    ctx.shadowColor = '#ffbf42';
+    ctx.shadowBlur = radius * .65;
+    ctx.beginPath();
+    ctx.ellipse(point.x, y, coinWidth, radius, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#d68d24';
+    ctx.fill();
+    ctx.strokeStyle = '#ffdc73';
+    ctx.lineWidth = Math.max(1, radius * .17);
+    ctx.stroke();
+    line([point.x, y - radius * .43], [point.x, y + radius * .43], '#fff0ac', Math.max(1, coinWidth * .28));
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderBackground();
+    renderTrack();
+    const objects = rows.flatMap((row) => row.obstacles.map((obstacle) => ({
+      z: row.at - distance, obstacle,
+    })));
+    for (const coin of coins) objects.push({ z: coin.at - distance, coin });
+    objects.sort((a, b) => b.z - a.z);
+    const draw = ({ z, obstacle, coin }) => {
+      if (obstacle) renderObstacle(z, obstacle);
+      else if (z >= -2.6) renderCoin(z, coin.lane);
+    };
+    for (const object of objects) if (object.z >= 0) draw(object);
+    renderBall();
+    for (const object of objects) if (object.z < 0) draw(object);
+
+    const vignette = ctx.createLinearGradient(0, height * .72, 0, height);
+    vignette.addColorStop(0, 'rgba(10,12,10,0)');
+    vignette.addColorStop(1, 'rgba(10,12,10,.36)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  function frame(now) {
+    const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.033) : 0;
+    lastFrame = now;
+    if (state === 'running') {
+      update(dt, now);
+      needsRender = true;
+    }
+    if (needsRender) {
+      render();
+      needsRender = false;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function playTone(frequency, length, waveform) {
+    if (!audioEnabled) return;
+    try {
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) return;
+      audioContext ||= new Audio();
+      if (audioContext.state === 'suspended') void audioContext.resume().catch(() => {});
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      const now = audioContext.currentTime;
+      oscillator.type = waveform;
+      oscillator.frequency.setValueAtTime(frequency, now);
+      oscillator.frequency.exponentialRampToValueAtTime(frequency * .7, now + length);
+      gain.gain.setValueAtTime(.055, now);
+      gain.gain.exponentialRampToValueAtTime(.001, now + length);
+      oscillator.connect(gain).connect(audioContext.destination);
+      oscillator.start(now);
+      oscillator.stop(now + length);
+    } catch {
+      // Audio is optional when unavailable on the device.
+    }
+  }
+
+  function direction(action, held = false) {
+    if (state !== 'running') return;
+    if (action === 'left' || action === 'right') {
+      lane = Math.max(-1, Math.min(1, lane + (action === 'left' ? -1 : 1)));
+    } else if (action === 'up' && jumpTime >= jumpDuration) {
+      jumpTime = 0;
+      playTone(285, .11, 'sine');
+    } else if (action === 'down') {
+      braking = held;
+      if (!held) brakeUntil = performance.now() + 390;
+    }
+  }
+
+  const keyActions = {
+    ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+    ArrowUp: 'up', KeyW: 'up', Space: 'up', ArrowDown: 'down', KeyS: 'down',
+  };
+
+  document.addEventListener('keydown', (event) => {
+    if (storeDialog?.open || event.altKey || event.ctrlKey || event.metaKey ||
+        event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    const action = keyActions[event.code];
+    const buttonFocused = event.target.closest?.('button, a[href], [role="button"]');
+    if (event.code === 'Space' && buttonFocused && state !== 'running') return;
+    if (event.code === 'Escape' || event.code === 'KeyP') {
+      if (state === 'running' || state === 'paused') {
+        event.preventDefault();
+        if (!event.repeat) togglePause();
+      }
+    } else if (event.code === 'Enter' && !buttonFocused) {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (state === 'idle' || state === 'over') startRun();
+      else if (state === 'paused') togglePause();
+    } else if (action && state === 'running') {
+      event.preventDefault();
+      if (!event.repeat) direction(action, action === 'down');
+    }
+  });
+
+  document.addEventListener('keyup', (event) => {
+    if (keyActions[event.code] === 'down') braking = false;
+  });
+
+  window.addEventListener('blur', () => {
+    if (state === 'running') togglePause();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state === 'running') togglePause();
+  });
+
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' || state !== 'running') return;
+    touchStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointerup', (event) => {
+    if (touchStart?.id !== event.pointerId) return;
+    const dx = event.clientX - touchStart.x;
+    const dy = event.clientY - touchStart.y;
+    touchStart = undefined;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 22) {
+      direction('up');
+    } else if (Math.abs(dx) > Math.abs(dy)) {
+      direction(dx > 0 ? 'right' : 'left');
+    } else {
+      direction(dy < 0 ? 'up' : 'down');
+    }
+  });
+  canvas.addEventListener('pointercancel', () => { touchStart = undefined; });
+
+  playButton?.addEventListener('click', () => {
+    if (state === 'paused') togglePause();
+    else startRun();
+    playButton.blur();
+  });
+  restartButton?.addEventListener('click', () => {
+    startRun();
+    restartButton.blur();
+  });
+  pauseButton?.addEventListener('click', () => {
+    togglePause();
+    pauseButton.blur();
+  });
+  audioButton?.addEventListener('click', () => {
+    audioEnabled = !audioEnabled;
+    audioButton.setAttribute('aria-pressed', String(audioEnabled));
+    if (audioEnabled) playTone(440, .13, 'sine');
+  });
+  document.querySelectorAll('[data-mode]').forEach((button) => {
+    button.addEventListener('click', () => selectMode(button.dataset.mode));
+  });
+  document.querySelectorAll('[data-direction]').forEach((button) => {
+    button.addEventListener('click', () => direction(button.dataset.direction));
+  });
+  document.querySelectorAll('[data-skin]').forEach((button) => {
+    button.addEventListener('click', () => {
+      if (!Object.hasOwn(skins, button.dataset.skin)) return;
+      skin = button.dataset.skin;
+      writeStorage('skin', skin);
+      syncSkin();
+      needsRender = true;
+    });
+  });
+
+  byId('store-button')?.addEventListener('click', () => {
+    if (state === 'running') togglePause();
+    if (storeDialog && !storeDialog.open) storeDialog.showModal();
+  });
+  byId('store-close')?.addEventListener('click', () => storeDialog?.close());
+
+  canvas.style.touchAction = 'none';
+  const observer = new ResizeObserver(layout);
+  observer.observe(canvas);
+  layout();
+  resetRun();
+  renderLeaderboard();
+  syncMode();
+  syncSkin();
+  setState('idle');
+  requestAnimationFrame(frame);
+})();
