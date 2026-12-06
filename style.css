@@ -204,3 +204,30 @@ kbd.space-key { font: 500 9px/1 var(--sans); }
   background: #282923;
   font: inherit;
 }
+
+.pace { grid-column: 1 / -1; display: flex; gap: .65rem; min-height: 1em; }
+.course-progress .pace span { justify-self: auto; }
+#terrain-status { color: var(--muted); }
+#terrain-status[data-boost="true"] { color: #a3faff; }
+
+.profile-panel { display: grid; gap: 10px; }
+.profile-panel h2 { margin: 0; font-size: .95rem; overflow-wrap: anywhere; }
+#profile-name { color: #d8f85a; margin-left: .3em; }
+.profile-panel fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.profile-panel label { display: block; font-size: .78rem; color: var(--muted); margin-bottom: 5px; }
+.profile-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.profile-input input, .profile-input button {
+  min-width: 0;
+  border: 1px solid #444638;
+  border-radius: 7px;
+  color: inherit;
+  background: #282923;
+  font: inherit;
+  font-size: .8rem;
+  padding: 8px;
+}
+.profile-input button { cursor: pointer; }
+.profile-input button:disabled { cursor: default; opacity: .6; }
+.profile-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.profile-totals dt { color: var(--muted); font-size: .7rem; }
+.profile-totals dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
