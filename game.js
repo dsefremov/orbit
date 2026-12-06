@@ -26,12 +26,42 @@
     fast: { label: 'Турбо', speed: 34, acceleration: 0.08, maxSpeed: 54, spacing: 38 },
     focus: { label: 'Практика', speed: 20, acceleration: 0.04, maxSpeed: 32, spacing: 38 },
   };
-  const tracks = {
-    orbit: { length: 420, bend: 2.45, period: 43, sky: '#202822', road: '#303632', rail: '#b8f34e', hazards: ['gap', 'gate', 'laser'] },
-    canyon: { length: 520, bend: 2.9, period: 32, sky: '#482a30', road: '#493537', rail: '#ffc480', hazards: ['gap', 'laser', 'gate'] },
-    glacier: { length: 620, bend: 1.65, period: 56, sky: '#233747', road: '#334656', rail: '#8de6ff', hazards: ['gate', 'laser', 'gap'] },
+  const hazardPatterns = {
+    gap: ['gap', 'gate', 'laser'],
+    laser: ['laser', 'gap', 'gate'],
+    gate: ['gate', 'laser', 'gap'],
   };
+  const tracks = {
+    orbit: { name: 'Орбита', length: 420, bend: 2.45, period: 43, hill: 8, sky: '#202822', road: '#303632', rail: '#b8f34e', hazards: hazardPatterns.gap },
+    canyon: { name: 'Красный каньон', length: 520, bend: 2.9, period: 32, hill: 10, sky: '#482a30', road: '#493537', rail: '#ffc480', hazards: hazardPatterns.laser },
+    glacier: { name: 'Ледяной хребет', length: 620, bend: 1.65, period: 56, hill: 12, sky: '#233747', road: '#334656', rail: '#8de6ff', hazards: hazardPatterns.gate },
+    twilight: { name: 'Сумеречный перевал', length: 680, bend: 2.4, period: 38, hill: 13, sky: '#372748', road: '#44354d', rail: '#e9b3ff', hazards: hazardPatterns.gap },
+    dunes: { name: 'Золотые дюны', length: 740, bend: 1.9, period: 50, hill: 14, sky: '#443722', road: '#494132', rail: '#f6df82', hazards: hazardPatterns.gate },
+    lagoon: { name: 'Бирюзовая лагуна', length: 800, bend: 3, period: 43, hill: 12, sky: '#154340', road: '#284646', rail: '#5affd4', hazards: hazardPatterns.laser },
+    basalt: { name: 'Базальтовый уступ', length: 860, bend: 2.8, period: 33, hill: 15, sky: '#3e222a', road: '#483037', rail: '#ff9caf', hazards: hazardPatterns.gap },
+    storm: { name: 'Грозовой фронт', length: 920, bend: 2.7, period: 39, hill: 16, sky: '#242e50', road: '#343b55', rail: '#aebeff', hazards: hazardPatterns.gate },
+    corona: { name: 'Солнечная корона', length: 980, bend: 3.2, period: 36, hill: 16, sky: '#523225', road: '#523c34', rail: '#ffc19a', hazards: hazardPatterns.laser },
+    zenith: { name: 'Зенит', length: 1060, bend: 3.35, period: 35, hill: 17, sky: '#302747', road: '#383445', rail: '#f1f0a8', hazards: hazardPatterns.gate },
+  };
+  // Opening of Beethoven's Adagio sostenuto, arranged for synthesized piano.
+  // Each half-bar supplies a bass octave, a repeating triplet and an optional melody note.
+  const moonlight = [
+    [37, [56, 61, 64]], [37, [56, 61, 64]],
+    [35, [56, 61, 64]], [35, [56, 61, 64]],
+    [33, [57, 61, 64]], [30, [57, 62, 66]],
+    [32, [56, 60, 66]], [32, [56, 61, 64]],
+    [32, [56, 59, 62]], [32, [56, 60, 62]],
+    [37, [56, 61, 64], 68], [37, [56, 61, 64], 68],
+    [35, [56, 61, 64], 68], [35, [56, 61, 64], 68],
+    [33, [57, 61, 64], 69], [30, [57, 62, 66], 66],
+  ];
+  const profileForm = byId('profile-form');
+  const playerNameInput = byId('player-name');
+  const profileName = byId('profile-name');
+  const totalsElement = byId('profile-totals');
   const courseSelect = byId('track-select');
+  const paceElement = byId('pace-value');
+  const terrainElement = byId('terrain-status');
   const passedElement = byId('passed-distance');
   const remainingElement = byId('remaining-distance');
   const progressBar = byId('track-progress');
@@ -59,11 +89,16 @@
   let dpr = 1;
   let state = 'idle';
   let mode = 'classic';
+  let levelIndex = 0;
+  let rowSeed = 1;
+  let boostZones = [];
+  let onBoost = false;
   let track = 'orbit';
   let elapsed = 0;
   let nextNoteAt = 0;
   let musicNote = 0;
   let completed = false;
+  let pendingTrack;
   let skin = 'lime';
   let distance = 0;
   let speed = modes.classic.speed;
@@ -108,8 +143,38 @@
     }
   }
 
-  let bestScores = readStorage('scores', {}) || {};
-  if (typeof bestScores !== 'object') bestScores = {};
+  function cleanName(value) {
+    return typeof value === 'string' ? value.normalize('NFC').trim().replace(/\s+/g, ' ').slice(0, 24) : '';
+  }
+
+  let playerName = cleanName(readStorage('player', ''));
+  playerNameInput.value = playerName;
+
+  function statisticsKey() {
+    return playerName ? 'profile:' + playerName.toLowerCase() : 'guest-stats';
+  }
+
+  function loadStatistics() {
+    const saved = readStorage(statisticsKey(), {});
+    const legacyScores = playerName ? {} : readStorage('scores', {});
+    return {
+      runs: saved.runs || 0,
+      finishes: saved.finishes || 0,
+      coins: saved.coins || 0,
+      scores: saved.scores || legacyScores || {},
+    };
+  }
+
+  let statistics = loadStatistics();
+
+  function renderProfile() {
+    profileName.textContent = playerName || 'Гость';
+    const values = [statistics.runs, statistics.finishes, statistics.coins];
+    [...totalsElement.querySelectorAll('dd')].forEach((value, index) => {
+      value.textContent = values[index];
+    });
+  }
+
   const storedSkin = readStorage('skin', 'lime');
   skin = Object.hasOwn(skins, storedSkin) ? storedSkin : 'lime';
   const storedMode = readStorage('mode', 'classic');
@@ -117,6 +182,8 @@
 
   const storedTrack = readStorage('track', 'orbit');
   track = Object.hasOwn(tracks, storedTrack) ? storedTrack : 'orbit';
+  courseSelect.replaceChildren(...Object.entries(tracks).map(([id, course], index) =>
+    new Option((index + 1) + '. ' + course.name + ' · ' + course.length + ' м', id)));
   courseSelect.value = track;
   audioEnabled = readStorage('audio', true) !== false;
 
@@ -131,7 +198,11 @@
   function updateScore() {
     const score = Math.floor(distance);
     if (scoreElement) scoreElement.textContent = String(score).padStart(3, '0');
-    if (bestElement) bestElement.textContent = String(Math.max(score, bestScores[recordKey(mode)] || 0)).padStart(3, '0');
+    if (bestElement) bestElement.textContent = String(Math.max(score, statistics.scores[recordKey(mode)] || 0)).padStart(3, '0');
+    paceElement.textContent = Math.round(speed * 3.6) + ' км/ч';
+    const grade = roadGrade(distance);
+    terrainElement.textContent = onBoost ? 'Разгон' : grade > .08 ? 'Подъём' : grade < -.08 ? 'Спуск' : '';
+    terrainElement.dataset.boost = String(onBoost);
     passedElement.textContent = score + ' м';
     remainingElement.textContent = Math.ceil(tracks[track].length - distance) + ' м';
     progressBar.max = tracks[track].length;
@@ -142,7 +213,7 @@
     const list = byId('leaderboard-list');
     if (!list) return;
     const scores = Object.entries(modes)
-      .map(([key, config]) => ({ label: config.label, score: bestScores[recordKey(key)] || 0 }))
+      .map(([key, config]) => ({ label: config.label, score: statistics.scores[recordKey(key)] || 0 }))
       .sort((a, b) => b.score - a.score);
 
     list.replaceChildren(...scores.map(({ label, score }, index) => {
@@ -184,7 +255,9 @@
     setHidden(cover, next === 'running');
     setHidden(playButton, next === 'running' || next === 'over');
     setHidden(restartButton, next !== 'over');
-    courseSelect.disabled = next === 'running' || next === 'paused';
+    const inRun = next === 'running' || next === 'paused';
+    courseSelect.disabled = inRun;
+    profileForm.querySelector('fieldset').disabled = inRun;
     if (pauseButton) {
       pauseButton.disabled = next === 'idle' || next === 'over';
       const pauseLabel = next === 'paused' ? 'Продолжить заезд' : 'Пауза';
@@ -201,7 +274,10 @@
     }
     if (next === 'over') {
       if (coverTitle) coverTitle.textContent = completed ? 'Финиш!' : 'Заезд завершён';
-      if (coverDescription) coverDescription.textContent = 'Дистанция — ' + Math.floor(distance) + ' м · Монеты — ' + coinCount;
+      const result = 'Дистанция — ' + Math.floor(distance) + ' м · Монеты — ' + coinCount;
+      const upcoming = pendingTrack ? ' · Далее: ' + tracks[pendingTrack].name : completed ? ' · Последняя трасса пройдена' : '';
+      if (coverDescription) coverDescription.textContent = result + upcoming;
+      setButtonText(restartButton, pendingTrack ? 'Начать следующую трассу' : 'Играть снова');
     }
     if (stateElement) {
       const caption = stateElement.querySelector('[data-state-label]');
@@ -214,6 +290,14 @@
   }
 
   function resetRun() {
+    levelIndex = courseSelect.selectedIndex;
+    rowSeed = levelIndex + 1;
+    const length = tracks[track].length;
+    boostZones = [[87, 105], ...[.52, .77].map((part) => {
+      const start = Math.round(length * part);
+      return [start, start + 24];
+    })];
+    onBoost = false;
     distance = 0;
     elapsed = 0;
     nextNoteAt = 0;
@@ -244,7 +328,16 @@
     updateScore();
   }
 
+  function setTrack(next) {
+    track = next;
+    courseSelect.value = next;
+    writeStorage('track', next);
+    renderLeaderboard();
+  }
+
   function startRun() {
+    if (pendingTrack) setTrack(pendingTrack);
+    pendingTrack = undefined;
     resetRun();
     setState('running');
     playTone(370, 0.13, 'sine');
@@ -253,11 +346,15 @@
   function finishRun() {
     const score = Math.floor(distance);
     const key = recordKey(mode);
-    if (score > (bestScores[key] || 0)) {
-      bestScores[key] = score;
-      writeStorage('scores', bestScores);
-      renderLeaderboard();
-    }
+    statistics.runs += 1;
+    statistics.coins += coinCount;
+    if (completed) statistics.finishes += 1;
+    statistics.scores[key] = Math.max(score, statistics.scores[key] || 0);
+    writeStorage(statisticsKey(), statistics);
+    renderProfile();
+    renderLeaderboard();
+    pendingTrack = completed ? Object.keys(tracks)[levelIndex + 1] : undefined;
+    if (pendingTrack) writeStorage('track', pendingTrack);
     setState('over');
     if (completed) playTone(784, .34, 'sine', .075, 1.25);
     else playTone(123, .27, 'triangle');
@@ -275,6 +372,10 @@
   function selectMode(next) {
     if (!Object.hasOwn(modes, next) || next === mode) return;
     if (state === 'running' || state === 'paused') finishRun();
+    if (pendingTrack) {
+      setTrack(pendingTrack);
+      pendingTrack = undefined;
+    }
     mode = next;
     writeStorage('mode', next);
     syncMode();
@@ -302,28 +403,36 @@
     });
   }
 
+  function nextRandom() {
+    rowSeed = (Math.imul(rowSeed, 1664525) + 1013904223) >>> 0;
+    return rowSeed / 4294967296;
+  }
+
   function nextRow() {
     const config = modes[mode];
-    const difficulty = Math.min(1, nextRowAt / 1350);
+    const difficulty = Math.min(1, nextRowAt / 1500 + levelIndex * .045);
     const lanes = [-1, 0, 1];
     const choices = lanes.filter((candidate) => (
       candidate !== previousSafeLane && Math.abs(candidate - previousSafeLane) <= 1
     ));
-    const safeLane = Math.random() < 0.72 ? choices[Math.floor(Math.random() * choices.length)] : previousSafeLane;
+    const safeLane = nextRandom() < 0.72 ? choices[Math.floor(nextRandom() * choices.length)] : previousSafeLane;
     const otherLanes = lanes.filter((candidate) => candidate !== safeLane);
     const doubleChance = mode === 'focus' ? 0.17 : 0.35 + difficulty * 0.42;
-    const occupied = Math.random() < doubleChance
+    const occupied = nextRandom() < doubleChance
       ? otherLanes
-      : [otherLanes[Math.floor(Math.random() * otherLanes.length)]];
+      : [otherLanes[Math.floor(nextRandom() * otherLanes.length)]];
     const type = tracks[track].hazards[rowCount % 3];
     const obstacles = rowCount % 2 === 0
       ? [{ lane: otherLanes[0], type,
         direction: safeLane <= 0 ? 1 : -1 }]
-      : occupied.map((occupiedLane) => ({ lane: occupiedLane, type: Math.random() < .42 ? 'barrier' : 'block' }));
+      : occupied.map((occupiedLane) => ({ lane: occupiedLane, type: nextRandom() < .42 ? 'barrier' : 'block' }));
     if (obstacles[0].type === 'gate' && safeLane === 0) obstacles[0].fixedSide = true;
-    createRow(nextRowAt, obstacles);
-    for (const offset of [-9, -3, 3]) coins.push({ at: nextRowAt + offset, lane: safeLane });
-    previousSafeLane = safeLane;
+    const inBoostApproach = boostZones.some(([start, end]) => nextRowAt >= start - 8 && nextRowAt <= end + 12);
+    if (!inBoostApproach) {
+      createRow(nextRowAt, obstacles);
+      for (const offset of [-9, -3, 3]) coins.push({ at: nextRowAt + offset, lane: safeLane });
+      previousSafeLane = safeLane;
+    }
     rowCount += 1;
     const rhythm = rowCount % 4 === 0 ? 6 : 0;
     nextRowAt += config.spacing + rhythm - 5 * difficulty;
@@ -353,18 +462,32 @@
     return separation < .49 && jumpHeight() < obstacleHeight[obstacle.type];
   }
 
+  function hillPhase(at) {
+    return at / 33 + levelIndex * .48 + .55;
+  }
+
+  function roadGrade(at) {
+    return Math.cos(hillPhase(at)) * tracks[track].hill / 33;
+  }
+
   function update(dt, now) {
     elapsed += dt;
     updateMusic();
     const config = modes[mode];
     const targetSpeed = Math.min(config.maxSpeed, config.speed + distance * config.acceleration);
     const brakeMultiplier = braking || now < brakeUntil ? 0.66 : 1;
-    speed += (targetSpeed * brakeMultiplier - speed) * Math.min(1, dt * 5);
+    const onPad = boostZones.some(([start, end]) => distance >= start && distance < end);
+    if (onPad && !onBoost) playTone(440, .24, 'sine', .05, 2);
+    onBoost = onPad;
+    const gradeMultiplier = 1 - roadGrade(distance) * .68;
+    const terrainSpeed = targetSpeed * gradeMultiplier * (onBoost ? 1.36 : 1);
+    speed += (terrainSpeed * brakeMultiplier - speed) * Math.min(1, dt * 5);
     const previousX = playerX;
+    const previousDistance = distance;
     distance = Math.min(tracks[track].length, distance + speed * dt);
     playerX += (lane - playerX) * Math.min(1, dt * 16);
     jumpTime = Math.min(jumpTime + dt, jumpDuration);
-    rotateBall(speed * dt * .38, (playerX - previousX) * 4.65);
+    rotateBall((distance - previousDistance) * .38, (playerX - previousX) * 4.65);
     coins = coins.filter((coin) => {
       const z = coin.at - distance;
       if (z < -2.6) return false;
@@ -452,10 +575,11 @@
   function projection(z, x = 0) {
     const perspective = 25 / (z + 25);
     const horizon = height * 0.35;
-    const ground = horizon + height * 0.46 * perspective;
+    const course = tracks[track];
+    const elevation = course.hill * (Math.sin(hillPhase(distance + z)) - Math.sin(hillPhase(distance)));
+    const ground = horizon + height * (.46 - elevation * .017) * perspective;
     const laneWidth = Math.min(width * 0.238, height * 0.39);
     const span = laneWidth * perspective;
-    const course = tracks[track];
     const bend = Math.sin((distance + z) / course.period) - Math.sin(distance / course.period);
     return { x: width / 2 + (x + bend * course.bend) * span, y: ground, p: perspective, span };
   }
@@ -530,6 +654,29 @@
       ctx.shadowBlur = 12;
       edge(side * trackHalfWidth, rail, 2.4);
       ctx.restore();
+    }
+
+    for (const [start, end] of boostZones) {
+      const nearPad = Math.max(near, start - distance);
+      const farPad = Math.min(far, end - distance);
+      if (nearPad >= farPad) continue;
+      const samples = Array.from({ length: 9 }, (_, i) => nearPad + (farPad - nearPad) * i / 8);
+      polygon([
+        ...samples.map((z) => trackPoint(z, -1.42)),
+        ...samples.reverse().map((z) => trackPoint(z, 1.42)),
+      ], 'rgba(24,125,155,.75)', '#79efff', 1.4);
+      for (let at = start + 2; at < end - 2; at += 4) {
+        const z = at - distance;
+        if (z < near + 1 || z > far - 1) continue;
+        for (const lane of [-1, 0, 1]) {
+          const left = trackPoint(z - 1, lane - .27);
+          const tip = trackPoint(z + 1, lane);
+          const right = trackPoint(z - 1, lane + .27);
+          const weight = Math.max(1.3, projection(z).span * .035);
+          line(left, tip, '#a3faff', weight);
+          line(tip, right, '#a3faff', weight);
+        }
+      }
     }
 
     const gridLength = 8.5;
@@ -778,15 +925,36 @@
   }
 
   function updateMusic() {
-    if (!audioEnabled || elapsed < nextNoteAt) return;
-    const notes = [196, 293.66, 369.99, 293.66, 174.61, 261.63, 329.63, 261.63,
-      146.83, 220, 293.66, 220, 164.81, 246.94, 329.63, 246.94];
-    playTone(notes[musicNote % notes.length], .68, 'sine', .028, 1, 0, true);
+    if (!audioEnabled || elapsed < nextNoteAt || audioContext?.state !== 'running') return;
+    const step = musicNote % 6;
+    const [bass, harmony, melody] = moonlight[Math.floor(musicNote / 6) % moonlight.length];
+    playPiano(harmony[step % 3], 1.15, .043);
+    if (step === 0) {
+      playPiano(bass, 1.8, .045);
+      playPiano(bass + 12, 1.5, .033);
+      if (melody) playPiano(melody, .85, .052);
+    }
     musicNote += 1;
-    nextNoteAt = elapsed + .46;
+    nextNoteAt = elapsed + .29;
   }
 
-  function playTone(frequency, length, waveform = 'sine', volume = .055, endPitch = .7, delay = 0, music = false) {
+  function playPiano(note, duration, volume) {
+    const frequency = 440 * 2 ** ((note - 69) / 12);
+    const start = audioContext.currentTime;
+    for (const [multiple, strength, decay] of [[1, 1, duration], [2, .28, duration * .54], [3, .11, duration * .31]]) {
+      const oscillator = audioContext.createOscillator();
+      const envelope = audioContext.createGain();
+      oscillator.frequency.value = frequency * multiple;
+      envelope.gain.setValueAtTime(.0001, start);
+      envelope.gain.exponentialRampToValueAtTime(volume * strength, start + .009);
+      envelope.gain.exponentialRampToValueAtTime(.0001, start + decay);
+      oscillator.connect(envelope).connect(musicGain);
+      oscillator.start(start);
+      oscillator.stop(start + decay);
+    }
+  }
+
+  function playTone(frequency, length, waveform = 'sine', volume = .055, endPitch = .7, delay = 0) {
     if (!audioEnabled) return;
     try {
       const Audio = window.AudioContext || window.webkitAudioContext;
@@ -805,9 +973,9 @@
       oscillator.frequency.setValueAtTime(frequency, now);
       oscillator.frequency.exponentialRampToValueAtTime(frequency * endPitch, now + length);
       gain.gain.setValueAtTime(.001, now);
-      gain.gain.exponentialRampToValueAtTime(volume, now + (music ? .11 : .012));
+      gain.gain.exponentialRampToValueAtTime(volume, now + .012);
       gain.gain.exponentialRampToValueAtTime(.001, now + length);
-      oscillator.connect(gain).connect(music ? musicGain : audioContext.destination);
+      oscillator.connect(gain).connect(audioContext.destination);
       oscillator.start(now);
       oscillator.stop(now + length);
     } catch {
@@ -931,10 +1099,23 @@
   courseSelect.addEventListener('change', () => {
     if (!Object.hasOwn(tracks, courseSelect.value)) return;
     if (state === 'running' || state === 'paused') return;
-    track = courseSelect.value;
-    writeStorage('track', track);
+    pendingTrack = undefined;
+    setTrack(courseSelect.value);
     resetRun();
+    setState('idle');
+  });
+  profileForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (state === 'running' || state === 'paused') return;
+    playerName = cleanName(playerNameInput.value);
+    playerNameInput.value = playerName;
+    writeStorage('player', playerName);
+    statistics = loadStatistics();
+    renderProfile();
     renderLeaderboard();
+    if (pendingTrack) setTrack(pendingTrack);
+    pendingTrack = undefined;
+    resetRun();
     setState('idle');
   });
   audioButton?.setAttribute('aria-pressed', String(audioEnabled));
@@ -947,6 +1128,7 @@
   renderLeaderboard();
   syncMode();
   syncSkin();
+  renderProfile();
   setState('idle');
   requestAnimationFrame(frame);
 })();

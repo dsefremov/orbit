@@ -58,6 +58,7 @@
         <div class="course-progress">
           <label for="track-progress">Пройдено <strong id="passed-distance">0 м</strong></label>
           <span>До финиша <strong id="remaining-distance">420 м</strong></span>
+          <div class="pace"><span id="pace-value">0 км/ч</span> <strong id="terrain-status"></strong></div>
           <progress id="track-progress" max="420" value="0"></progress>
         </div>
 
@@ -68,7 +69,7 @@
               <h2 id="cover-title">Готов к старту?</h2>
               <p id="cover-description">Перепрыгивай разрывы, обходи ворота. Жёлтые лучи предупреждают о включении лазера.</p>
               <button class="play-button" id="play-button" type="button"><svg aria-hidden="true"><use href="#icon-play"/></svg> Начать игру</button>
-              <button class="play-button" id="restart-button" type="button" hidden>Играть снова <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+              <button class="play-button" id="restart-button" type="button" hidden><span data-label>Играть снова</span> <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
             </div>
           </div>
         </div>
@@ -90,6 +91,24 @@
       </section>
 
       <aside class="sidebar" aria-label="Результаты и режимы">
+        <section class="panel profile-panel" aria-labelledby="profile-heading">
+          <h2 id="profile-heading">Профиль <span id="profile-name">Гость</span></h2>
+          <form id="profile-form">
+            <fieldset>
+              <label for="player-name">Имя игрока</label>
+              <div class="profile-input">
+                <input id="player-name" type="text" maxlength="24" autocomplete="nickname" placeholder="Гость">
+                <button type="submit">Выбрать</button>
+              </div>
+            </fieldset>
+          </form>
+          <dl id="profile-totals" class="profile-totals" aria-label="Статистика профиля">
+            <div><dt>Заезды</dt><dd id="total-runs">0</dd></div>
+            <div><dt>Финиши</dt><dd id="total-finishes">0</dd></div>
+            <div><dt>Монеты</dt><dd id="total-coins">0</dd></div>
+          </dl>
+        </section>
+
         <section class="panel score-panel" aria-labelledby="score-heading">
           <div class="panel-heading">
             <span class="panel-icon"><svg><use href="#icon-trophy"/></svg></span>
@@ -104,12 +123,8 @@
         </section>
 
         <section class="panel course-panel" aria-label="Выбор трассы">
-          <label for="track-select">Трасса</label>
-          <select id="track-select">
-            <option value="orbit">Орбита · 420 м</option>
-            <option value="canyon">Красный каньон · 520 м</option>
-            <option value="glacier">Ледяной хребет · 620 м</option>
-          </select>
+          <label for="track-select">Уровень трассы</label>
+          <select id="track-select"></select>
         </section>
 
         <section class="panel mode-panel" aria-labelledby="mode-heading">
