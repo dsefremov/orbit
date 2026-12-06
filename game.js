@@ -22,9 +22,9 @@
   const storeDialog = byId('store-dialog');
 
   const modes = {
-    classic: { label: 'Классика', speed: 25, acceleration: 0.065, maxSpeed: 43, spacing: 34 },
-    fast: { label: 'Турбо', speed: 34, acceleration: 0.08, maxSpeed: 54, spacing: 38 },
-    focus: { label: 'Практика', speed: 20, acceleration: 0.04, maxSpeed: 32, spacing: 38 },
+    classic: { label: 'Классика', speed: 25, maxSpeed: 43, spacing: 34 },
+    fast: { label: 'Турбо', speed: 34, maxSpeed: 54, spacing: 38 },
+    focus: { label: 'Практика', speed: 20, maxSpeed: 32, spacing: 38 },
   };
   const hazardPatterns = {
     gap: ['gap', 'gate', 'laser'],
@@ -516,8 +516,7 @@
     elapsed += dt;
     updateMusic();
     const config = modes[mode];
-    const targetSpeed = Math.min(config.maxSpeed, config.speed + distance * config.acceleration);
-    const brakeMultiplier = braking || now < brakeUntil ? 0.66 : 1;
+    const isBraking = braking || now < brakeUntil;
     if (forkWidth(distance)) {
       if (!branchLane) branchLane = lane < 0 ? -1 : 1;
       lane = branchLane;
@@ -527,9 +526,13 @@
     const onPad = branchLane !== -1 && boostZones.some(([start, end]) => distance >= start && distance < end);
     if (onPad && !onBoost) playTone(440, .24, 'sine', .05, 2);
     onBoost = onPad;
-    const gradeMultiplier = 1 - roadGrade(distance) * .68;
-    const terrainSpeed = targetSpeed * gradeMultiplier * (onBoost ? 1.36 : 1);
-    speed += (terrainSpeed * brakeMultiplier - speed) * Math.min(1, dt * 5);
+    const slopeAcceleration = -roadGrade(distance) * 12;
+    const resistance = .34 + speed * .009;
+    const brakeDeceleration = isBraking ? speed * .7 : 0;
+    const acceleration = slopeAcceleration - resistance - brakeDeceleration + (onBoost ? 17 : 0);
+    // Keep a minimum rolling speed so braking cannot strand the player.
+    const minimum = 12;
+    speed = Math.max(minimum, Math.min(config.maxSpeed, speed + acceleration * dt));
     const previousX = playerX;
     const previousDistance = distance;
     distance = Math.min(tracks[track].length, distance + speed * dt);
