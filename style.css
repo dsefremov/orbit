@@ -176,3 +176,31 @@ kbd.space-key { font: 500 9px/1 var(--sans); }
 
 .score-grid > .coin-score { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; min-height: 0; }
 .coin-score dd { margin: 0; font-size: 23px; color: #ffdc73; }
+
+.course-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  font-size: .78rem;
+}
+.course-progress span { justify-self: end; }
+.course-progress strong { font-variant-numeric: tabular-nums; }
+.course-progress progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 7px;
+  accent-color: var(--lime, #d8f85a);
+}
+.course-panel { display: grid; gap: 8px; }
+.course-panel label { font-size: .9rem; font-weight: 700; }
+.course-panel select {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid #444638;
+  border-radius: 7px;
+  color: inherit;
+  background: #282923;
+  font: inherit;
+}

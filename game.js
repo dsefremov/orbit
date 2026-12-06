@@ -26,6 +26,15 @@
     fast: { label: 'Турбо', speed: 34, acceleration: 0.08, maxSpeed: 54, spacing: 38 },
     focus: { label: 'Практика', speed: 20, acceleration: 0.04, maxSpeed: 32, spacing: 38 },
   };
+  const tracks = {
+    orbit: { length: 420, bend: 2.45, period: 43, sky: '#202822', road: '#303632', rail: '#b8f34e', hazards: ['gap', 'gate', 'laser'] },
+    canyon: { length: 520, bend: 2.9, period: 32, sky: '#482a30', road: '#493537', rail: '#ffc480', hazards: ['gap', 'laser', 'gate'] },
+    glacier: { length: 620, bend: 1.65, period: 56, sky: '#233747', road: '#334656', rail: '#8de6ff', hazards: ['gate', 'laser', 'gap'] },
+  };
+  const courseSelect = byId('track-select');
+  const passedElement = byId('passed-distance');
+  const remainingElement = byId('remaining-distance');
+  const progressBar = byId('track-progress');
   const skins = {
     lime: ['#f3ffa8', '#bdfe33', '#4b7812'],
     ice: ['#f2ffff', '#80e7ff', '#276987'],
@@ -50,6 +59,11 @@
   let dpr = 1;
   let state = 'idle';
   let mode = 'classic';
+  let track = 'orbit';
+  let elapsed = 0;
+  let nextNoteAt = 0;
+  let musicNote = 0;
+  let completed = false;
   let skin = 'lime';
   let distance = 0;
   let speed = modes.classic.speed;
@@ -76,6 +90,7 @@
   let touchStart;
   let audioContext;
   let audioEnabled = false;
+  let musicGain;
 
   function readStorage(key, fallback) {
     try {
@@ -100,6 +115,15 @@
   const storedMode = readStorage('mode', 'classic');
   mode = Object.hasOwn(modes, storedMode) ? storedMode : 'classic';
 
+  const storedTrack = readStorage('track', 'orbit');
+  track = Object.hasOwn(tracks, storedTrack) ? storedTrack : 'orbit';
+  courseSelect.value = track;
+  audioEnabled = readStorage('audio', true) !== false;
+
+  function recordKey(key) {
+    return track + ':' + key;
+  }
+
   function setHidden(element, hidden) {
     if (element) element.hidden = hidden;
   }
@@ -107,14 +131,18 @@
   function updateScore() {
     const score = Math.floor(distance);
     if (scoreElement) scoreElement.textContent = String(score).padStart(3, '0');
-    if (bestElement) bestElement.textContent = String(Math.max(score, bestScores[mode] || 0)).padStart(3, '0');
+    if (bestElement) bestElement.textContent = String(Math.max(score, bestScores[recordKey(mode)] || 0)).padStart(3, '0');
+    passedElement.textContent = score + ' м';
+    remainingElement.textContent = Math.ceil(tracks[track].length - distance) + ' м';
+    progressBar.max = tracks[track].length;
+    progressBar.value = distance;
   }
 
   function renderLeaderboard() {
     const list = byId('leaderboard-list');
     if (!list) return;
     const scores = Object.entries(modes)
-      .map(([key, config]) => ({ label: config.label, score: bestScores[key] || 0 }))
+      .map(([key, config]) => ({ label: config.label, score: bestScores[recordKey(key)] || 0 }))
       .sort((a, b) => b.score - a.score);
 
     list.replaceChildren(...scores.map(({ label, score }, index) => {
@@ -148,6 +176,7 @@
 
   function setState(next) {
     state = next;
+    syncMusicGain();
     needsRender = true;
     canvas.dataset.state = next;
     if (stateElement) stateElement.dataset.state = next;
@@ -155,6 +184,7 @@
     setHidden(cover, next === 'running');
     setHidden(playButton, next === 'running' || next === 'over');
     setHidden(restartButton, next !== 'over');
+    courseSelect.disabled = next === 'running' || next === 'paused';
     if (pauseButton) {
       pauseButton.disabled = next === 'idle' || next === 'over';
       const pauseLabel = next === 'paused' ? 'Продолжить заезд' : 'Пауза';
@@ -170,7 +200,7 @@
       setButtonText(playButton, 'Продолжить', idlePlayText);
     }
     if (next === 'over') {
-      if (coverTitle) coverTitle.textContent = 'Заезд завершён';
+      if (coverTitle) coverTitle.textContent = completed ? 'Финиш!' : 'Заезд завершён';
       if (coverDescription) coverDescription.textContent = 'Дистанция — ' + Math.floor(distance) + ' м · Монеты — ' + coinCount;
     }
     if (stateElement) {
@@ -185,6 +215,10 @@
 
   function resetRun() {
     distance = 0;
+    elapsed = 0;
+    nextNoteAt = 0;
+    musicNote = 0;
+    completed = false;
     speed = modes[mode].speed;
     lane = 0;
     playerX = 0;
@@ -200,8 +234,13 @@
     ballMarks = initialMarks;
     createRow(43, [{ lane: -1, type: 'block' }]);
     createRow(76, [{ lane: 0, type: 'barrier' }]);
-    createRow(111, [{ lane: 1, type: 'block' }]);
-    nextRowAt = 146;
+    tracks[track].hazards.forEach((type, index) => {
+      const at = 115 + index * 36;
+      createRow(at, [{ lane: 0, type }]);
+      for (const offset of [-9, -3, 3]) coins.push({ at: at + offset, lane: -1 });
+    });
+    previousSafeLane = -1;
+    nextRowAt = 225;
     updateScore();
   }
 
@@ -213,13 +252,15 @@
 
   function finishRun() {
     const score = Math.floor(distance);
-    if (score > (bestScores[mode] || 0)) {
-      bestScores[mode] = score;
+    const key = recordKey(mode);
+    if (score > (bestScores[key] || 0)) {
+      bestScores[key] = score;
       writeStorage('scores', bestScores);
       renderLeaderboard();
     }
     setState('over');
-    playTone(123, 0.27, 'triangle');
+    if (completed) playTone(784, .34, 'sine', .075, 1.25);
+    else playTone(123, .27, 'triangle');
   }
 
   function togglePause() {
@@ -274,10 +315,13 @@
     const occupied = Math.random() < doubleChance
       ? otherLanes
       : [otherLanes[Math.floor(Math.random() * otherLanes.length)]];
-    createRow(nextRowAt, occupied.map((occupiedLane) => ({
-      lane: occupiedLane,
-      type: Math.random() < 0.42 ? 'barrier' : 'block',
-    })));
+    const type = tracks[track].hazards[rowCount % 3];
+    const obstacles = rowCount % 2 === 0
+      ? [{ lane: otherLanes[0], type,
+        direction: safeLane <= 0 ? 1 : -1 }]
+      : occupied.map((occupiedLane) => ({ lane: occupiedLane, type: Math.random() < .42 ? 'barrier' : 'block' }));
+    if (obstacles[0].type === 'gate' && safeLane === 0) obstacles[0].fixedSide = true;
+    createRow(nextRowAt, obstacles);
     for (const offset of [-9, -3, 3]) coins.push({ at: nextRowAt + offset, lane: safeLane });
     previousSafeLane = safeLane;
     rowCount += 1;
@@ -290,13 +334,34 @@
     return 4 * progress * (1 - progress);
   }
 
+  function hazardPhase() {
+    return elapsed % 2.6;
+  }
+
+  function obstacleLane(obstacle) {
+    if (obstacle.type !== 'gate') return obstacle.lane;
+    const wave = .5 + .5 * Math.cos(elapsed * Math.PI);
+    if (obstacle.fixedSide) return obstacle.lane * (.68 + .32 * wave);
+    return (obstacle.direction || 1) * wave;
+  }
+
+  function hitsObstacle(obstacle, z) {
+    const separation = Math.abs(obstacleLane(obstacle) - playerX);
+    if (obstacle.type === 'gap') return Math.abs(z) <= 2 && separation < .46 && jumpHeight() < .48;
+    if (obstacle.type === 'laser') return separation < .49 && hazardPhase() >= 1.55 && hazardPhase() < 2.25;
+    if (obstacle.type === 'gate') return separation < .48;
+    return separation < .49 && jumpHeight() < obstacleHeight[obstacle.type];
+  }
+
   function update(dt, now) {
+    elapsed += dt;
+    updateMusic();
     const config = modes[mode];
     const targetSpeed = Math.min(config.maxSpeed, config.speed + distance * config.acceleration);
     const brakeMultiplier = braking || now < brakeUntil ? 0.66 : 1;
     speed += (targetSpeed * brakeMultiplier - speed) * Math.min(1, dt * 5);
     const previousX = playerX;
-    distance += speed * dt;
+    distance = Math.min(tracks[track].length, distance + speed * dt);
     playerX += (lane - playerX) * Math.min(1, dt * 16);
     jumpTime = Math.min(jumpTime + dt, jumpDuration);
     rotateBall(speed * dt * .38, (playerX - previousX) * 4.65);
@@ -306,25 +371,30 @@
       if (Math.abs(z) > 2.6 || Math.abs(coin.lane - playerX) > .42 || jumpHeight() > .58) return true;
       coinCount += 1;
       coinElement.textContent = coinCount;
-      playTone(680, .075, 'sine');
+      playTone(988, .16, 'sine', .09, 1.12);
+      playTone(1480, .14, 'sine', .055, 1, .045);
       return false;
     });
     rows = rows.filter((row) => row.at > distance - 19);
-    while (nextRowAt < distance + lookAhead + 15) nextRow();
+    while (nextRowAt < Math.min(distance + lookAhead + 15, tracks[track].length - 27)) nextRow();
 
     for (const row of rows) {
-      if (row.checked || row.at - distance > collisionDistance) continue;
+      if (row.checked || row.at - distance > (row.obstacles[0].type === 'gap' ? 2 : collisionDistance)) continue;
 
-      const collision = row.obstacles.some((obstacle) => (
-        Math.abs(obstacle.lane - playerX) < 0.49 && jumpHeight() < obstacleHeight[obstacle.type]
-      ));
-      row.checked = true;
+      const z = row.at - distance;
+      const isGap = row.obstacles[0].type === 'gap';
+      const collision = row.obstacles.some((obstacle) => hitsObstacle(obstacle, z));
+      row.checked = !isGap || z < -2;
       if (collision) {
         finishRun();
         break;
       }
     }
     updateScore();
+    if (state === 'running' && distance >= tracks[track].length) {
+      completed = true;
+      finishRun();
+    }
   }
 
   function rotateBall(forward, sideways) {
@@ -385,8 +455,9 @@
     const ground = horizon + height * 0.46 * perspective;
     const laneWidth = Math.min(width * 0.238, height * 0.39);
     const span = laneWidth * perspective;
-    const bend = Math.sin((distance + z) / 43) - Math.sin(distance / 43);
-    return { x: width / 2 + (x + bend * 2.45) * span, y: ground, p: perspective, span };
+    const course = tracks[track];
+    const bend = Math.sin((distance + z) / course.period) - Math.sin(distance / course.period);
+    return { x: width / 2 + (x + bend * course.bend) * span, y: ground, p: perspective, span };
   }
 
   function trackPoint(z, x) {
@@ -397,7 +468,7 @@
   function renderBackground() {
     const sky = ctx.createLinearGradient(0, 0, 0, height);
     sky.addColorStop(0, '#15191b');
-    sky.addColorStop(0.35, '#202822');
+    sky.addColorStop(0.35, tracks[track].sky);
     sky.addColorStop(0.59, '#151b18');
     sky.addColorStop(1, '#101510');
     ctx.fillStyle = sky;
@@ -425,11 +496,11 @@
   }
 
   function renderTrack() {
-    const far = lookAhead * 1.8;
+    const far = Math.min(lookAhead * 1.8, tracks[track].length - distance + 4);
     const near = -16;
     const trackGradient = ctx.createLinearGradient(0, height * 0.37, 0, height);
     trackGradient.addColorStop(0, '#252d25');
-    trackGradient.addColorStop(1, '#303632');
+    trackGradient.addColorStop(1, tracks[track].road);
     const depths = Array.from({ length: 49 }, (_, index) => near + (far - near) * index / 48);
     const ribbon = (left, right, color) => polygon([
       ...depths.map((z) => trackPoint(z, left)),
@@ -453,7 +524,7 @@
       edge(side * 1.55, 'rgba(173, 235, 78, .23)', 1);
       const rail = ctx.createLinearGradient(0, projection(far).y, 0, height);
       rail.addColorStop(0, '#57773e');
-      rail.addColorStop(1, '#b8f34e');
+      rail.addColorStop(1, tracks[track].rail);
       ctx.save();
       ctx.shadowColor = '#a4f038';
       ctx.shadowBlur = 12;
@@ -469,13 +540,13 @@
       const alpha = 0.06 + projection(z).p * 0.12;
       line(trackPoint(z, -trackHalfWidth), trackPoint(z, trackHalfWidth), 'rgba(203,221,188,' + alpha + ')', 1);
       for (const x of [-0.5, 0.5]) {
-        line(trackPoint(z, x), trackPoint(z + 4, x), 'rgba(214,234,201,' + (alpha + .12) + ')', 1.1);
+        line(trackPoint(z, x), trackPoint(Math.min(z + 4, far), x), 'rgba(214,234,201,' + (alpha + .12) + ')', 1.1);
       }
     }
 
     for (let step = 12; step >= 0; step -= 1) {
       const z = step * gridLength * 2 - distance % (gridLength * 2);
-      if (z < -14) continue;
+      if (z < -14 || z > far) continue;
       for (const side of [-1, 1]) {
         const marker = projection(z, side * 1.74);
         const size = Math.max(1, marker.span * .06);
@@ -485,11 +556,74 @@
     }
   }
 
+  function renderGap(z, lane) {
+    const corners = [
+      trackPoint(z - 2, lane - .47), trackPoint(z - 2, lane + .47),
+      trackPoint(z + 2, lane + .47), trackPoint(z + 2, lane - .47),
+    ];
+    polygon(corners, '#080a0c', '#ffc06c', 1.5);
+    line(corners[0], corners[1], '#ffc06c', 3);
+    line(corners[2], corners[3], '#ae693a', 2);
+  }
+
+  function renderLaser(z, lane) {
+    const left = projection(z, lane - .45);
+    const right = projection(z, lane + .45);
+    const tall = left.span * .47;
+    const phase = hazardPhase();
+    const active = phase >= 1.55 && phase < 2.25;
+    const warning = phase >= 1.02 && phase < 1.55;
+    const color = active ? '#ff526e' : warning ? '#ffce67' : '#74d5bc';
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = active || warning ? 11 : 0;
+    for (const point of [left, right]) {
+      line([point.x, point.y], [point.x, point.y - tall], color, Math.max(2, point.span * .04));
+    }
+    if (active || warning) {
+      if (warning) ctx.setLineDash([4, 4]);
+      for (const fraction of [.25, .6, .95]) {
+        line([left.x, left.y - tall * fraction], [right.x, right.y - tall * fraction], color, active ? 2 : 1);
+      }
+    }
+    ctx.restore();
+  }
+
+  function renderFinish(z) {
+    const left = projection(z, -1.51);
+    const right = projection(z, 1.51);
+    const tall = left.span * .68;
+    const color = '#d9fa82';
+    for (const point of [left, right]) {
+      line([point.x, point.y], [point.x, point.y - tall], color, Math.max(2, point.span * .065));
+    }
+    line([left.x, left.y - tall], [right.x, right.y - tall], color, Math.max(3, left.span * .27));
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold ' + Math.max(8, left.span * .17) + 'px sans-serif';
+    ctx.fillStyle = '#172416';
+    ctx.fillText('ФИНИШ', (left.x + right.x) / 2, left.y - tall);
+    ctx.restore();
+    for (let tile = 0; tile < 12; tile += 1) {
+      for (let row = 0; row < 2; row += 1) {
+        const x = -1.5 + tile * .25;
+        const depth = z + row * .68;
+        polygon([trackPoint(depth, x), trackPoint(depth, x + .25),
+          trackPoint(depth + .68, x + .25), trackPoint(depth + .68, x)],
+        (tile + row) % 2 ? '#20272a' : '#eef6db');
+      }
+    }
+  }
+
   function renderObstacle(z, obstacle) {
     if (z < -13 || z > lookAhead + 15) return;
-    const near = projection(z - 1.65, obstacle.lane);
-    const far = projection(z + 1.65, obstacle.lane);
-    const block = obstacle.type === 'block';
+    const lane = obstacleLane(obstacle);
+    if (obstacle.type === 'laser') return renderLaser(z, lane);
+    const near = projection(z - 1.65, lane);
+    const far = projection(z + 1.65, lane);
+    const gate = obstacle.type === 'gate';
+    const block = obstacle.type === 'block' || gate;
     const nearWidth = near.span * (block ? .28 : .34);
     const farWidth = far.span * (block ? .28 : .34);
     const nearHeight = near.span * (block ? .43 : .15);
@@ -502,7 +636,7 @@
     const f = [far.x + farWidth, far.y - farHeight];
     const g = [far.x + farWidth, far.y];
     const h = [far.x - farWidth, far.y];
-    const edge = block ? '#ff7b51' : '#ffba59';
+    const edge = gate ? '#94daff' : block ? '#ff7b51' : '#ffba59';
 
     ctx.save();
     ctx.fillStyle = block ? 'rgba(255,73,43,.12)' : 'rgba(255,158,43,.11)';
@@ -594,13 +728,23 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     renderBackground();
     renderTrack();
-    const objects = rows.flatMap((row) => row.obstacles.map((obstacle) => ({
+    for (const row of rows) {
+      const z = row.at - distance;
+      if (z < -13 || z > lookAhead + 15) continue;
+      for (const obstacle of row.obstacles) {
+        if (obstacle.type === 'gap') renderGap(z, obstacle.lane);
+      }
+    }
+    const objects = rows.flatMap((row) => row.obstacles.filter(({ type }) => type !== 'gap').map((obstacle) => ({
       z: row.at - distance, obstacle,
     })));
     for (const coin of coins) objects.push({ z: coin.at - distance, coin });
+    const finishZ = tracks[track].length - distance;
+    if (finishZ <= lookAhead) objects.push({ z: finishZ, finish: true });
     objects.sort((a, b) => b.z - a.z);
-    const draw = ({ z, obstacle, coin }) => {
-      if (obstacle) renderObstacle(z, obstacle);
+    const draw = ({ z, obstacle, coin, finish }) => {
+      if (finish) renderFinish(z);
+      else if (obstacle) renderObstacle(z, obstacle);
       else if (z >= -2.6) renderCoin(z, coin.lane);
     };
     for (const object of objects) if (object.z >= 0) draw(object);
@@ -628,7 +772,21 @@
     requestAnimationFrame(frame);
   }
 
-  function playTone(frequency, length, waveform) {
+  function syncMusicGain() {
+    if (!musicGain) return;
+    musicGain.gain.setTargetAtTime(audioEnabled && state === 'running' ? 1 : 0, audioContext.currentTime, .02);
+  }
+
+  function updateMusic() {
+    if (!audioEnabled || elapsed < nextNoteAt) return;
+    const notes = [196, 293.66, 369.99, 293.66, 174.61, 261.63, 329.63, 261.63,
+      146.83, 220, 293.66, 220, 164.81, 246.94, 329.63, 246.94];
+    playTone(notes[musicNote % notes.length], .68, 'sine', .028, 1, 0, true);
+    musicNote += 1;
+    nextNoteAt = elapsed + .46;
+  }
+
+  function playTone(frequency, length, waveform = 'sine', volume = .055, endPitch = .7, delay = 0, music = false) {
     if (!audioEnabled) return;
     try {
       const Audio = window.AudioContext || window.webkitAudioContext;
@@ -637,13 +795,19 @@
       if (audioContext.state === 'suspended') void audioContext.resume().catch(() => {});
       const oscillator = audioContext.createOscillator();
       const gain = audioContext.createGain();
-      const now = audioContext.currentTime;
+      if (!musicGain) {
+        musicGain = audioContext.createGain();
+        musicGain.connect(audioContext.destination);
+        syncMusicGain();
+      }
+      const now = audioContext.currentTime + delay;
       oscillator.type = waveform;
       oscillator.frequency.setValueAtTime(frequency, now);
-      oscillator.frequency.exponentialRampToValueAtTime(frequency * .7, now + length);
-      gain.gain.setValueAtTime(.055, now);
+      oscillator.frequency.exponentialRampToValueAtTime(frequency * endPitch, now + length);
+      gain.gain.setValueAtTime(.001, now);
+      gain.gain.exponentialRampToValueAtTime(volume, now + (music ? .11 : .012));
       gain.gain.exponentialRampToValueAtTime(.001, now + length);
-      oscillator.connect(gain).connect(audioContext.destination);
+      oscillator.connect(gain).connect(music ? musicGain : audioContext.destination);
       oscillator.start(now);
       oscillator.stop(now + length);
     } catch {
@@ -737,6 +901,8 @@
   });
   audioButton?.addEventListener('click', () => {
     audioEnabled = !audioEnabled;
+    writeStorage('audio', audioEnabled);
+    syncMusicGain();
     audioButton.setAttribute('aria-pressed', String(audioEnabled));
     if (audioEnabled) playTone(440, .13, 'sine');
   });
@@ -761,6 +927,17 @@
     if (storeDialog && !storeDialog.open) storeDialog.showModal();
   });
   byId('store-close')?.addEventListener('click', () => storeDialog?.close());
+
+  courseSelect.addEventListener('change', () => {
+    if (!Object.hasOwn(tracks, courseSelect.value)) return;
+    if (state === 'running' || state === 'paused') return;
+    track = courseSelect.value;
+    writeStorage('track', track);
+    resetRun();
+    renderLeaderboard();
+    setState('idle');
+  });
+  audioButton?.setAttribute('aria-pressed', String(audioEnabled));
 
   canvas.style.touchAction = 'none';
   const observer = new ResizeObserver(layout);
